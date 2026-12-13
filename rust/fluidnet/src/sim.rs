@@ -13,21 +13,24 @@
 //! Sub-steps (`h = 1 / substeps`) only resolve inertia, memory and noise within the quarter. On a
 //! sub-step:
 //!
-//! - the equilibrium flux adds the Onsager circulation `W_ij` and the strain memory
-//!   `mem_gain * M_ij`: `Q_eq = drag(d) + W + mem_gain * M`;
+//! - the memory follows `mem_tau dM/dt + M = E_t` exactly (`E_t` the edge strain of row `t`), and
+//!   `Mbar`, its exact average over the sub-step, enters the flux: `mem_tau = 0` gives
+//!   `Mbar = E_t` from the first sub-step of quarter `t`;
+//! - the equilibrium flux adds the Onsager circulation `W_ij` and the memory term:
+//!   `Q_eq = drag(d) + W + mem_gain * Mbar`;
 //! - the edge flux `q` follows `tau dq/dt + q = Q_eq` exactly over the sub-step (`Q_eq` held), and
-//!   the amount moved is its integral; `tau = 0` gives `q = Q_eq`;
+//!   the amount moved is its integral; `tau = 0` gives `q = Q_eq`, so the amount is then the exact
+//!   integral of `drag(d) + W + mem_gain * M` and does not depend on `substeps`;
 //! - edge noise `sqrt(2 c_ij Tbar_ij h) xi_ij`, `Tbar_ij = (T_i + T_j) / 2`, is added to the amount
-//!   moved, with one draw per unordered edge so `xi_ji = -xi_ij`;
-//! - the memory follows `mem_tau dM/dt + M = E` exactly over the sub-step (`E` the edge strain
-//!   input, held).
+//!   moved, with one draw per unordered edge so `xi_ji = -xi_ij`; it uses the base conductance
+//!   `c_ij`, not the drag-adjusted one.
 //!
 //! Every edge term is antisymmetric by construction (only `i < j` is integrated), so the node
 //! inflows sum to zero up to rounding. At the end of the quarter `J_t` is the total amount that
 //! flowed in, and the stock is set by the exact discrete identity
 //! `rho_t = rho_{t-1} - J_t + S_t - g_t rho_{t-1}` (dilution once per quarter, on `rho_{t-1}`).
-//! Without inertia, memory or noise the result does not depend on `substeps` (up to rounding):
-//! it is the strictly lagged discrete model of the spec.
+//! Without inertia or noise the result does not depend on `substeps` (up to rounding); without
+//! memory either it is the strictly lagged discrete model of the spec.
 //!
 //! The edge flux `q` starts at the first sub-step's `Q_eq` and the memory at the first quarter's
 //! strain, so a rollout starts without a transient.
@@ -236,7 +239,7 @@ struct MemberOutput {
     edge_flows: Option<Array3<f64>>,
 }
 
-/// Fraction of a sub-step's gap `q - Q_eq` left after relaxing for `h` with time constant `tc`,
+/// Fraction of a gap (`q - Q_eq`, or `M - E`) left after relaxing for `h` with time constant `tc`,
 /// and the integral of that relaxation per unit gap: `(exp(-h/tc), tc (1 - exp(-h/tc)))`.
 fn relaxation(h: f64, tc: f64) -> (f64, f64) {
     if tc > 0.0 {
@@ -263,7 +266,7 @@ fn simulate_member(
         .collect();
     let h = 1.0 / cfg.substeps as f64;
     let (q_decay, q_gain) = relaxation(h, s.tau);
-    let (m_decay, _) = relaxation(h, s.mem_tau);
+    let (m_decay, m_gain) = relaxation(h, s.mem_tau);
     let mut rng = Rng::for_member(cfg.seed, b as u64);
 
     let conductance = inputs.conductance.index_axis(Axis(0), b);
@@ -331,7 +334,8 @@ fn simulate_member(
         for _ in 0..cfg.substeps {
             step_inflow.fill(0.0);
             for (e, &(i, j)) in edges.iter().enumerate() {
-                let q_eq = q_fixed[e] + s.mem_gain * memory[e];
+                let memory_mean = target[e] + (memory[e] - target[e]) * m_gain / h;
+                let q_eq = q_fixed[e] + s.mem_gain * memory_mean;
                 if !started {
                     q[e] = q_eq;
                 }
@@ -341,9 +345,7 @@ fn simulate_member(
                 if temperature.is_some() {
                     amount += sigma[e] * rng.normal();
                 }
-                if strain.is_some() {
-                    memory[e] = target[e] + (memory[e] - target[e]) * m_decay;
-                }
+                memory[e] = target[e] + (memory[e] - target[e]) * m_decay;
                 moved[e] += amount;
                 step_inflow[i] += amount;
                 step_inflow[j] -= amount;
@@ -415,6 +417,13 @@ fn check_pairs(name: &str, x: ArrayView4<f64>, sign: f64, rule: &str) -> Result<
     Ok(())
 }
 
+/// The off-diagonal entries of a `(B, T, N, N)` edge array (the diagonal is never used).
+fn off_diagonal<'a>(x: ArrayView4<'a, f64>) -> impl Iterator<Item = f64> + 'a {
+    x.into_indexed_iter()
+        .filter(|((_, _, i, j), _)| i != j)
+        .map(|(_, &v)| v)
+}
+
 fn validate(inputs: &Inputs, params: &Params, cfg: &SimConfig) -> Result<Dims, String> {
     let (batch, n) = inputs.rho0.dim();
     let quarters = inputs.source.shape()[1];
@@ -445,7 +454,7 @@ fn validate(inputs: &Inputs, params: &Params, cfg: &SimConfig) -> Result<Dims, S
     }
     if let Some(e) = &inputs.strain {
         check_shape("strain", e.shape(), &[batch, quarters, n, n])?;
-        check_all("strain", e.iter().copied(), f64::is_finite, "finite")?;
+        check_all("strain", off_diagonal(e.view()), f64::is_finite, "finite")?;
         check_pairs("strain", e.view(), -1.0, "antisymmetric")?;
     }
     if let Some(temp) = &inputs.temperature {
@@ -459,7 +468,12 @@ fn validate(inputs: &Inputs, params: &Params, cfg: &SimConfig) -> Result<Dims, S
     }
     if let Some(w) = &params.curl {
         check_shape("curl", w.shape(), &[batch, n, n])?;
-        check_all("curl", w.iter().copied(), f64::is_finite, "finite")?;
+        check_all(
+            "curl",
+            off_diagonal(w.view().insert_axis(Axis(1))),
+            f64::is_finite,
+            "finite",
+        )?;
         check_pairs("curl", w.view().insert_axis(Axis(1)), -1.0, "antisymmetric")?;
     }
     if params.scalars.len() != batch {
@@ -494,7 +508,7 @@ fn validate(inputs: &Inputs, params: &Params, cfg: &SimConfig) -> Result<Dims, S
     )?;
     check_all(
         "conductance",
-        inputs.conductance.iter().copied(),
+        off_diagonal(inputs.conductance.view()),
         |v| v >= 0.0 && v.is_finite(),
         "finite and >= 0",
     )?;

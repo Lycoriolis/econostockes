@@ -49,6 +49,36 @@ def test_rust_matches_numpy_reference(n, tau, kappa, substeps):
     assert np.max(np.abs(inflows[0] - ref_inflows)) < 1e-10
 
 
+def time_varying_strain(n, t, seed):
+    rng = np.random.default_rng(seed)
+    upper = np.triu(rng.normal(scale=0.01, size=(t, n, n)), 1)
+    return upper - upper.transpose(0, 2, 1)
+
+
+@pytest.mark.parametrize("substeps", [1, 16])
+@pytest.mark.parametrize("tau", [0.0, 0.6])
+@pytest.mark.parametrize("mem_tau", [0.0, 1.5])
+def test_rust_matches_numpy_reference_with_strain_memory(substeps, tau, mem_tau):
+    case = {**graph_case(4, 8, seed=7), "strain": time_varying_strain(4, 8, seed=8)}
+    opts = dict(kappa=0.5, tau=tau, mem_gain=0.7, mem_tau=mem_tau, substeps=substeps)
+    stocks, inflows, _ = fluidnet.simulate_batch(**case, **opts)
+    ref_stocks, ref_inflows = reference_sim.simulate(**case, **opts)
+    assert np.max(np.abs(stocks[0] - ref_stocks)) < 1e-10
+    assert np.max(np.abs(inflows[0] - ref_inflows)) < 1e-10
+
+
+@pytest.mark.parametrize("substeps", [1, 16])
+def test_memory_without_relaxation_uses_the_quarters_strain(substeps):
+    # mem_tau = 0 and tau = 0: quarter t sees strain row t, J = Darcy + mem_gain * sum_j E_t,ij.
+    case = {**graph_case(8, 12, seed=9), "strain": time_varying_strain(8, 12, seed=10)}
+    stocks, inflows, _ = fluidnet.simulate_batch(**case, kappa=0.4, mem_gain=0.7, substeps=substeps)
+    rho_prev = np.vstack([case["rho0"], stocks[0, :-1]])
+    phi = case["alpha"] + 0.4 * rho_prev + case["x_phi"] @ case["beta"]
+    darcy = (case["conductance"] * (phi[:, None, :] - phi[:, :, None])).sum(axis=2)
+    expected = darcy + 0.7 * case["strain"].sum(axis=2)
+    assert np.max(np.abs(inflows[0] - expected)) < 1e-12
+
+
 def test_darcy_rung_does_not_depend_on_substeps():
     case = graph_case(8, 30, seed=5)
     for sim in (fluidnet.simulate_batch, reference_sim.simulate):

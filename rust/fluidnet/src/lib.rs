@@ -113,10 +113,12 @@ mod python {
     ///     dilution (T,): GDP dilution ``g_t = (Y_t - Y_{t-1}) / Y_t``.
     ///     conductance (T, N, N): ``c_ij >= 0``, symmetric, per quarter; diagonal ignored.
     ///     x_phi (T, N, K): exogenous potential contenders ``X`` (with ``beta``).
-    ///     strain (T, N, N): antisymmetric edge strain driving the memory ``M``.
+    ///     strain (T, N, N): antisymmetric edge strain driving the memory ``M``; diagonal
+    ///         ignored.
     ///     temperature (T, N): node temperature ``T_i >= 0``; edge noise is
     ///         ``sqrt(2 c_ij Tbar_ij h) xi_ij`` per sub-step with ``Tbar_ij = (T_i + T_j) / 2``
-    ///         and ``xi_ji = -xi_ij``. ``None`` means no noise.
+    ///         and ``xi_ji = -xi_ij``, using the base ``c_ij`` (not the drag-adjusted
+    ///         conductance). ``None`` means no noise.
     ///
     /// Parameters:
     ///     alpha (N,): baseline potentials (only differences matter).
@@ -124,9 +126,11 @@ mod python {
     ///         free.
     ///     beta (K,): contender weights.
     ///     tau (): inertia ``tau dq/dt + q = Q_eq``, quarters, ``>= 0`` (0: ``q = Q_eq``).
-    ///     curl (N, N): Onsager circulation ``W_ij = -W_ji`` added to ``Q_eq``, per quarter.
-    ///     mem_gain (), mem_tau (): ``Q_eq += mem_gain * M`` with
-    ///         ``mem_tau dM/dt + M = strain`` (``mem_tau >= 0``, quarters).
+    ///     curl (N, N): Onsager circulation ``W_ij = -W_ji`` added to ``Q_eq``, per quarter;
+    ///         diagonal ignored.
+    ///     mem_gain (), mem_tau (): ``Q_eq += mem_gain * Mbar``, ``Mbar`` the exact sub-step
+    ///         average of ``M`` with ``mem_tau dM/dt + M = strain[t]`` (``mem_tau >= 0``,
+    ///         quarters); ``mem_tau = 0`` gives ``Mbar = strain[t]`` from the first sub-step.
     ///     drag: "linear" (``q = d``), "forchheimer" (``q + drag_beta |q| q = d``) or
     ///         "carreau" (``q mu(|q|) = d``, ``mu(x) = 1/r + (1 - 1/r)(1 + (x/x_c)^2)^((n-1)/2)``
     ///         with ``r = carreau_ratio >= 1``, ``x_c = carreau_scale > 0``,

@@ -220,37 +220,48 @@ fn vanishing_tau_reproduces_darcy() {
     );
 }
 
+/// Largest gap between the simulated inflows and algebraic Darcy from start-of-quarter values,
+/// `J_i = sum_j c_ij (phi_j - phi_i) + extra(b, t, i)`.
+fn algebraic_darcy_gap(
+    case: &Case,
+    out: &Output,
+    extra: impl Fn(usize, usize, usize) -> f64,
+) -> f64 {
+    let mut worst: f64 = 0.0;
+    for b in 0..B {
+        let s = case.scalars[b];
+        for t in 0..T {
+            let rho_prev = if t == 0 {
+                case.rho0.row(b).to_owned()
+            } else {
+                out.stocks.slice(s![b, t - 1, ..]).to_owned()
+            };
+            let phi: Array1<f64> = (0..N)
+                .map(|i| {
+                    case.alpha[[b, i]]
+                        + s.kappa * rho_prev[i]
+                        + (0..K)
+                            .map(|k| case.beta[[b, k]] * case.x_phi[[b, t, i, k]])
+                            .sum::<f64>()
+                })
+                .collect();
+            for i in 0..N {
+                let j_darcy: f64 = (0..N)
+                    .map(|j| case.conductance[[b, t, i, j]] * (phi[j] - phi[i]))
+                    .sum();
+                worst = worst.max((out.inflows[[b, t, i]] - j_darcy - extra(b, t, i)).abs());
+            }
+        }
+    }
+    worst
+}
+
 #[test]
 fn darcy_rung_is_algebraic_darcy_from_start_of_quarter_values() {
     let case = Case::darcy();
     for substeps in [1, 16] {
         let out = case.run(Drag::Linear, substeps, 0);
-        let mut worst: f64 = 0.0;
-        for b in 0..B {
-            let s = case.scalars[b];
-            for t in 0..T {
-                let rho_prev = if t == 0 {
-                    case.rho0.row(b).to_owned()
-                } else {
-                    out.stocks.slice(s![b, t - 1, ..]).to_owned()
-                };
-                let phi: Array1<f64> = (0..N)
-                    .map(|i| {
-                        case.alpha[[b, i]]
-                            + s.kappa * rho_prev[i]
-                            + (0..K)
-                                .map(|k| case.beta[[b, k]] * case.x_phi[[b, t, i, k]])
-                                .sum::<f64>()
-                    })
-                    .collect();
-                for i in 0..N {
-                    let j_darcy: f64 = (0..N)
-                        .map(|j| case.conductance[[b, t, i, j]] * (phi[j] - phi[i]))
-                        .sum();
-                    worst = worst.max((out.inflows[[b, t, i]] - j_darcy).abs());
-                }
-            }
-        }
+        let worst = algebraic_darcy_gap(&case, &out, |_, _, _| 0.0);
         assert!(
             worst < 1e-12,
             "substeps {substeps}: algebraic Darcy gap {worst:e}"
@@ -312,30 +323,64 @@ fn fixed_seed_reproduces_and_members_do_not_depend_on_batch() {
 }
 
 #[test]
-fn memory_with_zero_relaxation_time_acts_as_circulation() {
-    // With mem_tau = 0 the memory equals the strain, so a constant strain E and gain mu
-    // must give exactly the rollout of an Onsager circulation W = mu E.
-    let mut memory = Case::darcy();
-    let mut circulation = Case::darcy();
+fn memory_with_zero_relaxation_time_uses_the_quarters_strain() {
+    // mem_tau = 0: quarter t sees strain row t from its first sub-step, so with time-varying
+    // strain J_i = Darcy + mu sum_j E_t,ij exactly, whatever the number of sub-steps.
+    let mut case = Case::darcy();
+    case.use_strain = true;
     let mu = 0.5;
-    for b in 0..B {
-        for t in 0..T {
-            memory
-                .strain
-                .slice_mut(s![b, t, .., ..])
-                .assign(&memory.curl.slice(s![b, .., ..]));
-        }
-    }
-    memory.use_strain = true;
-    for s in memory.scalars.iter_mut() {
+    for s in case.scalars.iter_mut() {
         s.mem_gain = mu;
         s.mem_tau = 0.0;
     }
-    circulation.use_curl = true;
-    circulation.curl.mapv_inplace(|w| mu * w);
-    let a = memory.run(Drag::Linear, 16, 0);
-    let b = circulation.run(Drag::Linear, 16, 0);
-    assert!(max_abs_diff(&a.inflows, &b.inflows) < 1e-15);
+    for substeps in [1, 16] {
+        let out = case.run(Drag::Linear, substeps, 0);
+        let memory_term = |b, t, i| mu * (0..N).map(|j| case.strain[[b, t, i, j]]).sum::<f64>();
+        let worst = algebraic_darcy_gap(&case, &out, memory_term);
+        assert!(worst < 1e-12, "substeps {substeps}: gap {worst:e}");
+    }
+}
+
+#[test]
+fn relaxing_memory_without_inertia_does_not_depend_on_substeps() {
+    // tau = 0: each sub-step moves the exact integral of the relaxing memory term, so one
+    // sub-step and sixteen give the same quarter totals.
+    let mut case = Case::darcy();
+    case.use_strain = true;
+    for mem_tau in [0.3, 2.0] {
+        for s in case.scalars.iter_mut() {
+            s.mem_gain = 0.5;
+            s.mem_tau = mem_tau;
+        }
+        let one = case.run(Drag::Linear, 1, 0);
+        let many = case.run(Drag::Linear, 16, 0);
+        assert!(
+            max_abs_diff(&one.stocks, &many.stocks) < 1e-14,
+            "mem_tau {mem_tau}"
+        );
+        assert!(
+            max_abs_diff(&one.inflows, &many.inflows) < 1e-15,
+            "mem_tau {mem_tau}"
+        );
+    }
+}
+
+#[test]
+fn edge_array_diagonals_are_ignored() {
+    let mut case = Case::new();
+    let clean = case.run(Drag::Carreau, 4, 9);
+    for b in 0..B {
+        for i in 0..N {
+            case.curl[[b, i, i]] = f64::NAN;
+            for t in 0..T {
+                case.conductance[[b, t, i, i]] = -1.0;
+                case.strain[[b, t, i, i]] = f64::NAN;
+            }
+        }
+    }
+    let dirty = case.run(Drag::Carreau, 4, 9);
+    assert_eq!(clean.inflows, dirty.inflows);
+    assert_eq!(clean.stocks, dirty.stocks);
 }
 
 #[test]
