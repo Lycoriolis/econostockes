@@ -4,13 +4,15 @@
 //! amounts over GDP (like Z.1 `FU / Y`). Row `t` of every time-indexed input holds the values the
 //! law uses while simulating quarter `t`; lagging them (`t - 1`) is the caller's job.
 //!
-//! Each quarter is cut into `substeps` sub-steps of length `h = 1 / substeps`. On a sub-step:
+//! The Darcy target of quarter `t` is fixed from start-of-quarter values (spec section 5):
+//! potential `phi_i = alpha_i + kappa * rho_{i,t-1} + beta . X_i` and conductance `c_ij` (row `t`),
+//! held for the whole quarter. Edge `(i, j)` drives `d_ij = c_ij (phi_j - phi_i)` into `i`; the
+//! drag law turns it into a flux (linear: `d`; Forchheimer: `q + beta_F |q| q = d`; Carreau:
+//! `q mu(|q|) = d`, which keeps the effective conductance between `c` and `ratio * c`).
 //!
-//! - potential `phi_i = alpha_i + kappa * rho_i + beta . X_i`, with `rho` the running density of
-//!   the quarter (moved by the flows and by `S h` on each sub-step, not yet diluted);
-//! - edge `(i, j)` drives `d_ij = c_ij (phi_j - phi_i)` into `i`; the drag law turns it into a
-//!   flux (linear: `d`; Forchheimer: `q + beta_F |q| q = d`; Carreau: `q mu(|q|) = d`, which keeps
-//!   the effective conductance between `c` and `ratio * c`);
+//! Sub-steps (`h = 1 / substeps`) only resolve inertia, memory and noise within the quarter. On a
+//! sub-step:
+//!
 //! - the equilibrium flux adds the Onsager circulation `W_ij` and the strain memory
 //!   `mem_gain * M_ij`: `Q_eq = drag(d) + W + mem_gain * M`;
 //! - the edge flux `q` follows `tau dq/dt + q = Q_eq` exactly over the sub-step (`Q_eq` held), and
@@ -24,7 +26,8 @@
 //! inflows sum to zero up to rounding. At the end of the quarter `J_t` is the total amount that
 //! flowed in, and the stock is set by the exact discrete identity
 //! `rho_t = rho_{t-1} - J_t + S_t - g_t rho_{t-1}` (dilution once per quarter, on `rho_{t-1}`).
-//! With `substeps = 1` and `tau = 0` this is the strictly lagged discrete model of the spec.
+//! Without inertia, memory or noise the result does not depend on `substeps` (up to rounding):
+//! it is the strictly lagged discrete model of the spec.
 //!
 //! The edge flux `q` starts at the first sub-step's `Q_eq` and the memory at the first quarter's
 //! strain, so a rollout starts without a transient.
@@ -295,9 +298,9 @@ fn simulate_member(
     let mut target = vec![0.0; edges.len()];
     let mut sigma = vec![0.0; edges.len()];
     let mut moved = vec![0.0; edges.len()];
-    let mut phi_fixed = vec![0.0; n];
     let mut phi = vec![0.0; n];
-    let mut rho = vec![0.0; n];
+    // Drag flux plus circulation: fixed for the quarter.
+    let mut q_fixed = vec![0.0; edges.len()];
     let mut inflow = vec![0.0; n];
     let mut step_inflow = vec![0.0; n];
 
@@ -312,25 +315,23 @@ fn simulate_member(
             }
         }
         for i in 0..n {
-            phi_fixed[i] = alpha[i];
+            phi[i] = alpha[i] + s.kappa * rho_prev[i];
             if let (Some(x), Some(beta)) = (&x_phi, &beta) {
                 for k in 0..beta.len() {
-                    phi_fixed[i] += beta[k] * x[[t, i, k]];
+                    phi[i] += beta[k] * x[[t, i, k]];
                 }
             }
         }
-        rho.copy_from_slice(&rho_prev);
+        for (e, &(i, j)) in edges.iter().enumerate() {
+            q_fixed[e] = drag_flux(cfg.drag, c[e] * (phi[j] - phi[i]), &s) + curl[e];
+        }
         inflow.fill(0.0);
         moved.fill(0.0);
 
         for _ in 0..cfg.substeps {
-            for i in 0..n {
-                phi[i] = phi_fixed[i] + s.kappa * rho[i];
-            }
             step_inflow.fill(0.0);
             for (e, &(i, j)) in edges.iter().enumerate() {
-                let drive = c[e] * (phi[j] - phi[i]);
-                let q_eq = drag_flux(cfg.drag, drive, &s) + curl[e] + s.mem_gain * memory[e];
+                let q_eq = q_fixed[e] + s.mem_gain * memory[e];
                 if !started {
                     q[e] = q_eq;
                 }
@@ -350,7 +351,6 @@ fn simulate_member(
             started = true;
             for i in 0..n {
                 inflow[i] += step_inflow[i];
-                rho[i] += source[[t, i]] * h - step_inflow[i];
             }
         }
 

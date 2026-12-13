@@ -221,36 +221,52 @@ fn vanishing_tau_reproduces_darcy() {
 }
 
 #[test]
-fn one_substep_without_tau_is_algebraic_darcy() {
+fn darcy_rung_is_algebraic_darcy_from_start_of_quarter_values() {
     let case = Case::darcy();
-    let out = case.run(Drag::Linear, 1, 0);
-    let mut worst: f64 = 0.0;
-    for b in 0..B {
-        let s = case.scalars[b];
-        for t in 0..T {
-            let rho_prev = if t == 0 {
-                case.rho0.row(b).to_owned()
-            } else {
-                out.stocks.slice(s![b, t - 1, ..]).to_owned()
-            };
-            let phi: Array1<f64> = (0..N)
-                .map(|i| {
-                    case.alpha[[b, i]]
-                        + s.kappa * rho_prev[i]
-                        + (0..K)
-                            .map(|k| case.beta[[b, k]] * case.x_phi[[b, t, i, k]])
-                            .sum::<f64>()
-                })
-                .collect();
-            for i in 0..N {
-                let j_darcy: f64 = (0..N)
-                    .map(|j| case.conductance[[b, t, i, j]] * (phi[j] - phi[i]))
-                    .sum();
-                worst = worst.max((out.inflows[[b, t, i]] - j_darcy).abs());
+    for substeps in [1, 16] {
+        let out = case.run(Drag::Linear, substeps, 0);
+        let mut worst: f64 = 0.0;
+        for b in 0..B {
+            let s = case.scalars[b];
+            for t in 0..T {
+                let rho_prev = if t == 0 {
+                    case.rho0.row(b).to_owned()
+                } else {
+                    out.stocks.slice(s![b, t - 1, ..]).to_owned()
+                };
+                let phi: Array1<f64> = (0..N)
+                    .map(|i| {
+                        case.alpha[[b, i]]
+                            + s.kappa * rho_prev[i]
+                            + (0..K)
+                                .map(|k| case.beta[[b, k]] * case.x_phi[[b, t, i, k]])
+                                .sum::<f64>()
+                    })
+                    .collect();
+                for i in 0..N {
+                    let j_darcy: f64 = (0..N)
+                        .map(|j| case.conductance[[b, t, i, j]] * (phi[j] - phi[i]))
+                        .sum();
+                    worst = worst.max((out.inflows[[b, t, i]] - j_darcy).abs());
+                }
             }
         }
+        assert!(
+            worst < 1e-12,
+            "substeps {substeps}: algebraic Darcy gap {worst:e}"
+        );
     }
-    assert!(worst < 1e-12, "algebraic Darcy gap {worst:e}");
+}
+
+#[test]
+fn darcy_rung_does_not_depend_on_substeps() {
+    // tau = 0, linear drag, no noise or memory: the quarter's target is fixed from rho_{t-1},
+    // so sub-steps only split the same amount (equal up to rounding).
+    let case = Case::darcy();
+    let one = case.run(Drag::Linear, 1, 0);
+    let many = case.run(Drag::Linear, 16, 0);
+    assert!(max_abs_diff(&one.stocks, &many.stocks) < 1e-14);
+    assert!(max_abs_diff(&one.inflows, &many.inflows) < 1e-15);
 }
 
 #[test]

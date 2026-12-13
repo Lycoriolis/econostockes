@@ -49,6 +49,16 @@ def test_rust_matches_numpy_reference(n, tau, kappa, substeps):
     assert np.max(np.abs(inflows[0] - ref_inflows)) < 1e-10
 
 
+def test_darcy_rung_does_not_depend_on_substeps():
+    case = graph_case(8, 30, seed=5)
+    for sim in (fluidnet.simulate_batch, reference_sim.simulate):
+        stocks_1, inflows_1 = sim(**case, kappa=0.4, substeps=1)[:2]
+        stocks_16, inflows_16 = sim(**case, kappa=0.4, substeps=16)[:2]
+        # Equal up to rounding (16 sub-step amounts summed vs one), on values that grow to ~30.
+        np.testing.assert_allclose(stocks_16, stocks_1, rtol=1e-14, atol=1e-15)
+        np.testing.assert_allclose(inflows_16, inflows_1, rtol=1e-14, atol=1e-15)
+
+
 def test_outputs_are_contiguous_float64_with_batch_shapes():
     case = full_case()
     stocks, inflows, edges = fluidnet.simulate_batch(**case, batch=5, return_edges=True)

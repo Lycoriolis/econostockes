@@ -1,12 +1,12 @@
 """A small NumPy integrator of the noise-free linear rungs, the reference the Rust simulator
 (`fluidnet.simulate_batch`) is checked against on tiny graphs. Not for production runs.
 
-It follows the same law as `rust/fluidnet/src/sim.rs`, written with dense matrices: each quarter
-is cut into `substeps` sub-steps of length `h`; on each one the potential is
-`phi = alpha + kappa * rho + X @ beta` with `rho` the running density, the Darcy flux into `i`
-from `j` is `Q_ij = c_ij (phi_j - phi_i)`, the edge flux follows `tau dq/dt + q = Q` exactly over
-the sub-step, and `rho` moves by the inflow and by `S h`. The quarter's inflow `J_t` is the total
-over its sub-steps and `rho_t = rho_{t-1} - J_t + S_t - g_t rho_{t-1}`.
+It follows the same law as `rust/fluidnet/src/sim.rs`, written with dense matrices. The Darcy
+target of quarter `t` is fixed from start-of-quarter values: `phi = alpha + kappa * rho_{t-1} +
+X_t @ beta` and `Q_ij = c_ij (phi_j - phi_i)` into `i` from `j`. The quarter is cut into
+`substeps` sub-steps of length `h`, over each of which the edge flux follows `tau dq/dt + q = Q`
+exactly. The quarter's inflow `J_t` is the total over its sub-steps and
+`rho_t = rho_{t-1} - J_t + S_t - g_t rho_{t-1}`.
 """
 
 import numpy as np
@@ -33,18 +33,15 @@ def simulate(rho0, source, dilution, conductance, alpha, kappa=0.0, x_phi=None, 
     rho_prev = np.asarray(rho0, dtype=float).copy()
     q = None
     for t in range(quarters):
-        rho = rho_prev.copy()
+        phi = fixed[t] + kappa * rho_prev
+        q_eq = conductance[t] * (phi[None, :] - phi[:, None])
         inflow = np.zeros(n)
         for _ in range(substeps):
-            phi = fixed[t] + kappa * rho
-            q_eq = conductance[t] * (phi[None, :] - phi[:, None])
             if q is None:
                 q = q_eq
             amount = q_eq * h + (q - q_eq) * gain
             q = q_eq + (q - q_eq) * decay
-            step = amount.sum(axis=1)
-            inflow += step
-            rho += source[t] * h - step
+            inflow += amount.sum(axis=1)
         stocks[t] = rho_prev - inflow + source[t] - dilution[t] * rho_prev
         inflows[t] = inflow
         rho_prev = stocks[t]

@@ -120,7 +120,8 @@ mod python {
     ///
     /// Parameters:
     ///     alpha (N,): baseline potentials (only differences matter).
-    ///     kappa (): feedback in ``phi_i = alpha_i + kappa rho_i + beta . X_i``; sign free.
+    ///     kappa (): feedback in ``phi_i = alpha_i + kappa rho_{i,t-1} + beta . X_{t,i}``; sign
+    ///         free.
     ///     beta (K,): contender weights.
     ///     tau (): inertia ``tau dq/dt + q = Q_eq``, quarters, ``>= 0`` (0: ``q = Q_eq``).
     ///     curl (N, N): Onsager circulation ``W_ij = -W_ji`` added to ``Q_eq``, per quarter.
@@ -138,7 +139,9 @@ mod python {
     /// Scalar parameters (shape ``()``, or ``(B,)`` for one value per member) default to 0, except
     /// ``carreau_ratio = carreau_scale = carreau_index = 1`` (no thinning).
     ///
-    /// Within a quarter the density moves by the flows and by ``S h`` per sub-step; dilution is
+    /// The Darcy target of quarter ``t`` (``phi`` from the start-of-quarter density ``rho_{t-1}``,
+    /// ``c`` and ``X`` from row ``t``) is held for the whole quarter; sub-steps only resolve
+    /// ``tau``, memory and noise, so the Darcy rung does not depend on ``substeps``. Dilution is
     /// applied once, so ``rho_t = rho_{t-1} - J_t + S_t - g_t rho_{t-1}`` holds exactly. The edge
     /// flux starts at the first sub-step's ``Q_eq`` and the memory at ``strain[0]``.
     ///
