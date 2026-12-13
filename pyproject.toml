@@ -1,0 +1,37 @@
+[project]
+name = "econostockes"
+version = "0.1.0"
+description = "Simulations of capital flow and wealth distribution in a closed economy"
+authors = [
+    { name = "joker", email = "150027296+Lycoriolis@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "scipy>=1.18.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests", "tests/model", "tests/measures", "tests/money", "tests/experiments"]
+markers = ["slow: statistical tests that take several seconds"]
+
+[tool.ruff.lint]
+# Small lambdas are given names where a def would be longer than the idea.
+ignore = ["E731"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests set up a small case on one line (a = 1; b = 2).
+"tests/**" = ["E701", "E702"]
+# The BLAS thread count is set before numpy loads.
+"experiments/economy/policy_search.py" = ["E402"]
