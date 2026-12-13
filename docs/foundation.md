@@ -173,11 +173,13 @@ section 6, `docs/results/07-policy-search.md` section 7, `docs/results/15-transp
 > them, the two nearly cancelling edge by edge. In the present model the spending potential is
 > set by how shoppers choose among neighbouring markets, so it follows each market's number of
 > neighbours. Across markets, money moves as seepage with memory carried by cross-market jobs,
-> with no overshoot large enough to detect. When productivity differs across markets, money piles up in more
-> productive markets through shoppers chasing lower prices, forming a standing pattern held by
-> spending in and wages out while the coin-return gap stays open rather than draining down a
-> return potential; local founders comparing recent market returns see that gap only faintly,
-> not well enough to chase it, leaving cross-market ownership untested.
+> with no overshoot large enough to detect. When productivity differs across markets, money flows
+> into the more productive ones down a dip in the price-weighted spending potential: shoppers
+> chase their lower prices, and the money settles into a standing pattern held by spending in and
+> wages out. The coin-return gap is opened by that inflow and stays open. Whether capital flows
+> down a return potential is untested, because nothing in the model moves capital by return;
+> local founders comparing recent market returns see the gap only faintly, not well enough to
+> chase it, leaving cross-market ownership as the test still to run.
 >
 > Each market turns the demand that reaches it partly into output and partly into price. Within a
 > month all of it goes into price; over a year about two thirds becomes output, and almost none
@@ -279,7 +281,9 @@ risk in section 9.
 ### 6.3 Potential and circulation
 
 *Tested in stage 4 (`docs/results/03-flows.md`): the potential exists per flow type but follows the
-shopping rule and the graph, not returns. See the revised thesis in section 5.*
+shopping rule and the graph, not returns. Productivity deepens it through prices (stage 4c). Capital
+flowing down a return gradient was not tested: no channel in the model moves capital by return. See
+the revised thesis in section 5.*
 
 Write the wealth flux between sectors as j = j_grad + j_circ, where j_grad = −M ∇V for a mobility
 M and potential V, and j_circ is divergence-free.

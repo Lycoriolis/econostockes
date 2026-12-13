@@ -15,10 +15,13 @@ phases—and what policy settings trade efficiency against dynamism. Across seve
 experiments, the original pipe-flow picture was refuted and replaced by a simpler, exact transport
 law: on a single-good spatial graph, money moves between markets as **seepage with memory** carried
 by cross-market jobs, with no overshoot large enough to detect. Markets do not jam at a load
-ceiling; instead, capacity is a multi-month response curve, instability is governed by delayed
-price-chasing feedback, and money follows productivity through shoppers chasing lower prices into a
-standing pattern while the coin-return gap stays open. Local founders comparing recent market
-returns see that gap only faintly, not well enough to chase it. Across economic systems and policy
+ceiling; instead, capacity is a multi-month response curve, and instability is governed by delayed
+price-chasing feedback. Money does flow toward more productive markets, but the dip it flows into is
+made of prices, not returns: cheaper goods draw shoppers, money builds up there and settles into a
+standing pattern held by wages flowing back, and the coin-return gap that the inflow itself opens
+stays open. Whether capital would flow toward higher returns was not tested, because nothing in
+the model moves capital by return. Local founders comparing recent market returns see the gap only
+faintly, not well enough to chase it. Across economic systems and policy
 dials, changes are graded rather than separated into distinct phases. Finally, the macro-realism
 work of Stage 3 (documents 08–14) replaced Wright's random-coin firm dynamics with exact firm
 books, banks, capital vintages, Bayesian exit learning, and public finance, while honestly
@@ -98,8 +101,10 @@ base Stage 2a economy.
 
 ### 3.1 Graph potential and hidden circulation ([03-flows.md](results/03-flows.md), [fluid-audit.md](fluid-audit.md))
 
-Applying discrete Hodge decomposition (`flows.decompose`) to cross-market money flows refuted the
-idea that net flows trace economic returns or loop visibly across markets:
+Applying discrete Hodge decomposition (`flows.decompose`) to cross-market money flows showed that
+in the base model net flows follow the graph rather than economic returns, and do not loop visibly
+across markets. Nothing in the base model reads returns, so this says nothing yet about capital
+chasing them (see 3.4 and section 7):
 
 - **The spending potential is topological (**derived** + **tested**):** On 30-market random graphs
   (`10` seeds), the number of neighbours alone explains `R² = 0.873` pooled (`0.875 ± 0.068` within
@@ -186,6 +191,14 @@ bases) and 4d completed Block 1 of the audit:
     drives that within-market owner shift (**tested**), while default `x` stayed `23.91` se above `0`.
     R1 was narrowed to money and residents with the employers channel documented separately, so
     Verdict **2** applies.
+  - *Reading (2026-12-13, after an external audit):* this is a flow into a dip, not its absence.
+    Higher productivity lowers the price, which lowers the price-weighted spending potential
+    `S / (w Z)` of [fluid-audit.md](fluid-audit.md) A.1 at that market; money flows in, levels off
+    before the steady window starts at month 61, and is held there by wages flowing back. The dip
+    is in prices, not returns: with both routes closed the coin-return gap is `0.004517 ± 0.013`
+    (`1.13` se; the month-end check measure gives `4.05` se), so productivity alone gives little or
+    no return advantage and most of the `9.97` se gap is opened by the inflow. Since nothing in the model moves capital by return, "money does not follow the
+    return gap" is close to built in, not a test of capital chasing returns (`17` says the same).
 - **Founders see the return gap only faintly, not well enough to chase it (`17`):** Stage 4d tested
   whether local founders could chase the open return gap by comparing home's recent owner return
   with a neighbour's. A pre-registered 10-seed pilot (`325.0` s) checked six signals (`3`, `12`,
@@ -315,7 +328,8 @@ To move beyond Wright's `22.8%/month` firm-closure churn and pure outside-coin m
 
 | Hypothesis / Question | Outcome | Verdict & Evidence | Source |
 |---|---|---|---|
-| Flow potential follows economic returns | **Refuted / Revised** | In the base model, spending potential is topological (`1 / (deg + 1)`, `R² = 0.964–0.974`). Productivity returns pull money via shoppers (`21.5` se) into a standing pattern, while the coin-return gap stays open (`9.97` se). | `03`, `16` |
+| Money flows toward more productive markets | **Supported, through prices** | Higher productivity lowers prices, a dip in the price-weighted spending potential (audit A.1). Shoppers carry money into it (`21.5` se; shoppers alone `20.6` se, movers alone `−0.0634` se), and it settles into a standing pattern held by wages flowing back. | `16`, `fluid-audit` |
+| Flow potential follows economic returns | **Not supported in the base model / Untested for capital** | Base-model spending potential is topological (`1 / (deg + 1)`, `R² = 0.964–0.974`). The coin-return gap is opened by the inflow (`1.13` se with routes closed, `9.97` se open) and month-to-month flow does not follow it (`−1.33` se), but nothing in the model moves capital by return, so capital flowing down a return gradient was never tested (track 1). | `03`, `16`, `17` |
 | Circular flow of income | **Revised** | Near zero on a one-good market map (`0.0073` net/gross) because spending and wages cancel edge by edge; `~40%` circulates once households and firms are separated (`audit 3.3`). | `03`, `fluid-audit` |
 | Carrying-capacity regimes in load | **Refuted (low/mid) / Untested (high)** | No load regimes up to `4.5×` mean; capacity is a response curve (`1.109` price month 1, `~2/3` output year 2). High-load congestion cannot occur without inventories or output ceilings. | `05` |
 | Pipe flow vs seepage | **Revised** | Model converges to **seepage with memory** (Verdict 2): `D` builds via cross-border jobs (`5.91` se), hold speeds later decay (`4.37` se vs age control), no overshoot `> ~5%`. | `15` |
@@ -331,7 +345,10 @@ To move beyond Wright's `22.8%/month` firm-closure churn and pure outside-coin m
 
 1. **Cross-market ownership and regional competition (from `17`):** Allow owners in one market to
    own firms and receive profits from another, separating capital allocation from physical founder
-   migration—and testing how regions competing on taxes and benefits reshape flows.
+   migration—and testing how regions competing on taxes and benefits reshape flows. This is the
+   untested half of the return potential: whether capital flows down a return gradient at all.
+   First measure how a market's return responds to capital arriving, since in `16` the return gap
+   rises with inflow, which would make return-chasing pile capital up rather than even it out.
 2. **Real-world flow benchmarks — Approach C (from `fluid-audit.md`):** Run `flows.decompose` on
    empirical input-output or regional trade tables to measure real upstream→downstream potentials and
    circular shares as direct targets before changing production structure.
