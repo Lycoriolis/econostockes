@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "fluidnet"
+version = "0.1.0"
+description = "Batched network fluid simulator for the fluid role discovery (Rust, PyO3)"
+requires-python = ">=3.14"
+dependencies = ["numpy>=2.5.4"]
+
+[tool.maturin]
+features = ["python"]
+module-name = "fluidnet"
+
+[tool.uv]
+# Rebuild when the Rust sources change, not only this file.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "src/**/*.rs" },
+]

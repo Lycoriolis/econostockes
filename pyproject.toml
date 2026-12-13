@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "fluidnet",
     "matplotlib>=3.11.2",
     "numpy>=2.5.4",
     "scipy>=1.18.1",
@@ -35,3 +36,11 @@ ignore = ["E731"]
 "tests/**" = ["E701", "E702"]
 # The BLAS thread count is set before numpy loads.
 "experiments/economy/policy_search.py" = ["E402"]
+
+[tool.uv.workspace]
+members = [
+    "rust/fluidnet",
+]
+
+[tool.uv.sources]
+fluidnet = { workspace = true }
