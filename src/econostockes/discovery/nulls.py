@@ -10,19 +10,27 @@ the same way it fits the data. Every generator refuses holdout quarters.
     (rungs 1-3). The returned panel is the original object, so J is bit-identical.
     - Each named contender is mapped to randomisation space. Positive slots (c, T) are
       logged, so the surrogate stays positive; an all-zero edge (w_ij = 0) is left alone.
-    - It is detrended on its valid span (`detrend`: "linear", "constant", "none").
+    - It is detrended on its block's span (`detrend`: "linear", "constant", "none").
     - Its Fourier coefficients are multiplied by random phases exp(i psi_k), with the zero and
       Nyquist frequencies kept. The trend is added back and the transform undone.
     - A block shares one draw of psi across all its series: the 8 node series or 28 edge
       series of each contender, and all contenders of the block. Each series' periodogram and
       the cross-periodograms within a block are kept exactly (Prichard-Theiler). Coupling to
       the fixed J, and across blocks, is destroyed.
-    - Default blocks: the named contenders grouped by first valid quarter, so contenders on
-      one valid span are randomised jointly. Members of a block must share their span
-      (ValueError otherwise). The NaN rows before it stay NaN.
+    - Default: one block of all named contenders, so every cross-correlation within X
+      survives and only the coupling to J is destroyed (ruling R25).
+    - A block whose members start in different quarters is randomised on its common span,
+      from the latest first valid quarter of its members. In the surrogate, the earlier rows
+      of the longer members are NaN and their `first_valid` moves to the block start. With
+      the real contenders (1953Q3; gross_turnover_vol 1954Q1; credit_growth_3y 1956Q1), a
+      block holding credit_growth_3y starts in 1956Q1. A fit on such a surrogate then runs
+      from 1956Q1, not 1953Q3. So name only the contenders the statistic uses (`names`), or
+      compare the statistic on the same sample.
 (b) `iaaft_surrogates`: multivariate Prichard-Theiler IAAFT across (J, X) (Schreiber & Schmitz
     2000), for rung 4.
-    - The named contenders (one valid span) and the 8 J series, on that span, are mapped and
+    - `names` is required (the rung-4 contenders). They and the 8 J series are taken on the
+      common span of the named contenders (earlier contender rows become NaN as in (a); J
+      before it is the original). They are mapped and
       detrended as in (a) and scaled to unit variance. Identical series (an edge contender
       equal on every edge, as 1/spread is with w = 1) are run once.
     - Start: a common-phase randomisation.
@@ -155,7 +163,7 @@ def _restore(prep: _Prepared, resid: np.ndarray) -> np.ndarray:
 
 
 class _Group(NamedTuple):
-    """Named contenders on one valid span [start:], stacked as channels, per store."""
+    """Named contenders on their common span [start:], stacked as channels, per store."""
 
     names: list[str]
     start: int
@@ -170,17 +178,20 @@ class _Group(NamedTuple):
             m = prep.resid.shape[1]
             x = np.asarray(getattr(contenders, store)[name], dtype=float)
             full = x.copy()
+            full[:self.start] = np.nan
             full[self.start:] = _from_channels(x[self.start:], _restore(prep, resid[:, col:col + m]))
             out[name] = full
             col += m
         return out
 
+    def first_valid(self, contenders: ContenderSet) -> dict:
+        return dict.fromkeys(self.names, contenders.quarters[self.start])
+
 
 def _group(contenders: ContenderSet, names: list[str], detrend: str) -> _Group:
-    starts = {_start(contenders, k) for k in names}
-    if len(starts) != 1:
-        raise ValueError(f"contenders randomised together must share their valid span: {names}")
-    start = starts.pop()
+    if not names:
+        raise ValueError("name at least one contender")
+    start = max(_start(contenders, k) for k in names)
     preps = {}
     for store in ("standardized", "raw"):
         preps[store] = [
@@ -190,9 +201,11 @@ def _group(contenders: ContenderSet, names: list[str], detrend: str) -> _Group:
     return _Group(names, start, preps)
 
 
-def _with(contenders: ContenderSet, standardized: dict, raw: dict) -> ContenderSet:
+def _with(contenders: ContenderSet, standardized: dict, raw: dict,
+          first_valid: dict | None = None) -> ContenderSet:
     return replace(contenders, standardized={**contenders.standardized, **standardized},
-                   raw={**contenders.raw, **raw})
+                   raw={**contenders.raw, **raw},
+                   first_valid={**contenders.first_valid, **(first_valid or {})})
 
 
 def _check_detrend(detrend: str) -> None:
@@ -217,23 +230,17 @@ def _rotate(R: np.ndarray, phases: np.ndarray) -> np.ndarray:
 def phase_surrogates(panel: DiscoveryPanel, contenders: ContenderSet, *, n_surrogates: int,
                      rng: np.random.Generator, detrend: str, names: Sequence[str] | None = None,
                      blocks: Sequence[Sequence[str]] | None = None) -> list[Surrogate]:
-    """(a) J fixed; the named contenders (default all) phase-randomised in `blocks`."""
+    """(a) J fixed; the named contenders (default all) phase-randomised in `blocks` (default
+    one block of all of them)."""
     _check(panel, contenders, n_surrogates)
     _check_detrend(detrend)
     names = _names(contenders, names)
-    if blocks is None:
-        by_start: dict[int, list[str]] = {}
-        for k in names:
-            by_start.setdefault(_start(contenders, k), []).append(k)
-        blocks = list(by_start.values())
-    blocks = [list(b) for b in blocks]
+    blocks = [list(names)] if blocks is None else [list(b) for b in blocks]
     flat = [k for b in blocks for k in b]
     if sorted(flat) != sorted(names):
         raise ValueError("blocks must partition the named contenders")
-    for b in blocks:
-        if len({_start(contenders, k) for k in b}) != 1:
-            raise ValueError(f"a block must share one valid span: {b}")
     groups = [_group(contenders, b, detrend) for b in blocks]
+    first_valid = {k: v for g in groups for k, v in g.first_valid(contenders).items()}
     resid = [{s: g.resid(s) for s in ("standardized", "raw")} for g in groups]
     out = []
     for _ in range(n_surrogates):
@@ -242,7 +249,7 @@ def phase_surrogates(panel: DiscoveryPanel, contenders: ContenderSet, *, n_surro
             phases = _random_phases(len(r["standardized"]), rng)
             std.update(g.arrays(contenders, "standardized", _rotate(r["standardized"], phases)))
             raw.update(g.arrays(contenders, "raw", _rotate(r["raw"], phases)))
-        out.append(Surrogate(panel, _with(contenders, std, raw)))
+        out.append(Surrogate(panel, _with(contenders, std, raw, first_valid)))
     return out
 
 
@@ -287,11 +294,13 @@ def _iaaft_unique(Rn: np.ndarray, rng: np.random.Generator, max_iter: int) -> np
 
 
 def iaaft_surrogates(panel: DiscoveryPanel, contenders: ContenderSet, *, n_surrogates: int,
-                     rng: np.random.Generator, detrend: str, names: Sequence[str] | None = None,
+                     rng: np.random.Generator, detrend: str, names: Sequence[str],
                      max_iter: int = 1000) -> list[Surrogate]:
-    """(b) J and the named contenders (default all; one valid span) as one multivariate IAAFT."""
+    """(b) J and the named contenders (required) as one multivariate IAAFT on their common span."""
     _check(panel, contenders, n_surrogates)
     _check_detrend(detrend)
+    if names is None:
+        raise ValueError("name the contenders of the rung-4 fit (names is required)")
     names = _names(contenders, names)
     group = _group(contenders, names, detrend)
     s = group.start
@@ -309,7 +318,8 @@ def iaaft_surrogates(panel: DiscoveryPanel, contenders: ContenderSet, *, n_surro
         J_new[:, N_SECTORS] = -J_new[:, :N_SECTORS].sum(axis=1)
         std = group.arrays(contenders, "standardized", new[:, N_SECTORS:])
         raw = group.arrays(contenders, "raw", new_raw)
-        out.append(Surrogate(replace(panel, J=J_new), _with(contenders, std, raw)))
+        out.append(Surrogate(replace(panel, J=J_new),
+                             _with(contenders, std, raw, group.first_valid(contenders))))
     return out
 
 

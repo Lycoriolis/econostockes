@@ -40,6 +40,9 @@ N = 8
 OFF = ~np.eye(N, dtype=bool)
 IU = np.triu_indices(N, 1)
 QUARTERS = [quarter_label(quarter_index(FIT_START) + k) for k in range(246)]
+# Extended-BIC gamma of every VARX test: 0.5, the value Chen & Chen (2008) study, fixed before
+# the lag-order rates were seen. gamma <= 0 is refused (ruling R22).
+GAMMA = 0.5
 
 
 # --- synthetic panels ---------------------------------------------------------------------------
@@ -165,6 +168,13 @@ def channels(x):
     return x if x.ndim == 2 else x[:, IU[0], IU[1]]
 
 
+def cross(a, b, ref_a, ref_b):
+    """Cross-periodogram of a and b, each detrended by the line of its original."""
+    fa = np.fft.rfft(detrended_against(a, ref_a), axis=0)
+    fb = np.fft.rfft(detrended_against(b, ref_b), axis=0)
+    return fa * np.conj(fb)
+
+
 # --- (a) detrended block phase-randomized surrogates ---------------------------------------------
 
 def test_phase_surrogates_hold_J_and_keep_every_spectrum():
@@ -197,11 +207,6 @@ def test_phase_surrogates_share_phases_within_a_block_only():
                            detrend="linear", blocks=[["x1", "inv_spread", "heat"], ["x2", "x3"]]
                            )[0].contenders
 
-    def cross(a, b, ref_a, ref_b):
-        fa = np.fft.rfft(detrended_against(a, ref_a), axis=0)
-        fb = np.fft.rfft(detrended_against(b, ref_b), axis=0)
-        return fa * np.conj(fb)
-
     x1, x2 = cs["x1"], cs["x2"]
     orig = cross(x1, x2, x1, x2)
     joint = cross(one["x1"], one["x2"], x1, x2)                   # default: one joint block
@@ -210,7 +215,8 @@ def test_phase_surrogates_share_phases_within_a_block_only():
     assert np.abs(split - orig).max() > 0.1 * np.abs(orig).max()
 
 
-def test_phase_surrogates_keep_the_nan_prefix_and_refuse_mixed_spans_in_a_block():
+def test_phase_surrogates_randomise_a_mixed_span_block_on_its_common_span():
+    """Ruling R25: one block of all X by default, even when the contenders start apart."""
     panel, cs = darcy_world(4)
     std = dict(cs.standardized)
     late = std["x3"].copy()
@@ -219,13 +225,23 @@ def test_phase_surrogates_keep_the_nan_prefix_and_refuse_mixed_spans_in_a_block(
     cs2 = make_contenders(std, cs.slots, first_valid={"x3": QUARTERS[10]})
     surs = phase_surrogates(panel, cs2, n_surrogates=2, rng=np.random.default_rng(0),
                             detrend="linear")
+    a, b = cs2["x1"][10:], cs2["x3"][10:]             # x1 from the first quarter, x3 late
     for sur in surs:
-        assert np.isnan(sur.contenders["x3"][:10]).all()
-        assert np.isfinite(sur.contenders["x3"][10:]).all()
-        assert sur.contenders.first_valid == cs2.first_valid
-    with pytest.raises(ValueError, match="valid span"):
-        phase_surrogates(panel, cs2, n_surrogates=1, rng=np.random.default_rng(0),
-                         detrend="linear", blocks=[list(cs2)])
+        for name in cs2:
+            for store in (sur.contenders.standardized, sur.contenders.raw):
+                assert np.isnan(store[name][:10]).all()
+                assert np.isfinite(store[name][10:]).all()
+            assert sur.contenders.first_valid[name] == QUARTERS[10]
+        # the cross-periodogram of the early and the late contender survives on the common span
+        orig = cross(a, b, a, b)
+        new = cross(sur.contenders["x1"][10:], sur.contenders["x3"][10:], a, b)
+        np.testing.assert_allclose(new, orig, rtol=1e-8, atol=1e-8 * np.abs(orig).max())
+    # in a block of its own, an early contender keeps its full span
+    sur = phase_surrogates(panel, cs2, n_surrogates=1, rng=np.random.default_rng(0),
+                           detrend="linear", blocks=[["x1"], [k for k in cs2 if k != "x1"]])[0]
+    assert np.isfinite(sur.contenders["x1"]).all()
+    assert sur.contenders.first_valid["x1"] == QUARTERS[0]
+    assert np.isnan(sur.contenders["x2"][:10]).all()
 
 
 def test_phase_surrogates_map_raw_and_standardized_alike():
@@ -343,7 +359,7 @@ def test_iaaft_keeps_amplitudes_exactly_and_spectra_approximately():
     """
     panel, cs = nonlinear_world(0)
     surs = iaaft_surrogates(panel, cs, n_surrogates=3, rng=np.random.default_rng(1),
-                            detrend="none", max_iter=500)
+                            detrend="none", names=["x", "inv_spread"], max_iter=500)
     worst_band, worst_acf, worst_bin = 0.0, 0.0, 0.0
     for sur in surs:
         assert sur.panel is not panel
@@ -371,6 +387,13 @@ def test_iaaft_keeps_amplitudes_exactly_and_spectra_approximately():
     assert worst_bin < 0.15
 
 
+def test_iaaft_needs_the_contenders_named():
+    panel, cs = darcy_world(12)
+    with pytest.raises(ValueError, match="names"):
+        iaaft_surrogates(panel, cs, n_surrogates=1, rng=np.random.default_rng(0),
+                         detrend="linear", names=None)
+
+
 def test_iaaft_with_linear_detrend_keeps_the_residual_distribution():
     panel, cs = darcy_world(9)
     sur = iaaft_surrogates(panel, cs, n_surrogates=1, rng=np.random.default_rng(2),
@@ -387,7 +410,7 @@ def test_iaaft_keeps_linear_cross_correlation_and_destroys_nonlinear_coupling():
     panel, cs = nonlinear_world(3)
     observed = nonlinear_gain(panel, cs)
     surs = iaaft_surrogates(panel, cs, n_surrogates=19, rng=np.random.default_rng(4),
-                            detrend="none", max_iter=500)
+                            detrend="none", names=["x", "inv_spread"], max_iter=500)
     null = np.array([nonlinear_gain(s.panel, s.contenders) for s in surs])
 
     def xcorr(J, x):
@@ -448,8 +471,9 @@ def test_surrogates_refuse_holdout_quarters():
     rng = np.random.default_rng(0)
     panel = make_panel(rng.normal(size=(8, N)), quarters=late)
     cs = make_contenders({"x1": rng.normal(size=(8, N))}, {"x1": "phi"}, quarters=late)
-    for make in (phase_surrogates, iaaft_surrogates, sector_shuffle_surrogates):
-        kw = {"detrend": "linear"} if make is not sector_shuffle_surrogates else {}
+    for make, kw in ((phase_surrogates, {"detrend": "linear"}),
+                     (iaaft_surrogates, {"detrend": "linear", "names": ["x1"]}),
+                     (sector_shuffle_surrogates, {})):
         with pytest.raises(RuntimeError, match="holdout"):
             make(panel, cs, n_surrogates=1, rng=rng, **kw)
     with pytest.raises(RuntimeError, match="holdout"):
@@ -489,11 +513,6 @@ def varx_world(seed, lags=(1,), t=246, burn=100, sigma=0.01, b=0.5, d=0.02):
     return make_panel(J[keep], S[keep], g[keep], spread[keep], rho0=rng.normal(size=N)), truth
 
 
-# Extended-BIC gamma for the selection tests: 0.5, the value Chen & Chen (2008) study, fixed
-# before the rates below were seen (gamma = 0 favours larger candidate sets; also printed).
-GAMMA = 0.5
-
-
 def test_varx_recovers_a_planted_var1_and_bic_picks_p1():
     panel, truth = varx_world(0)
     fit = fit_varx(panel, lags=(1, 2, 4), ebic_gamma=GAMMA)
@@ -519,30 +538,38 @@ def test_varx_recovers_a_planted_var1_and_bic_picks_p1():
 
 @pytest.mark.slow
 def test_varx_bic_picks_the_true_lag_order_on_most_seeds():
-    picks = {(g, p): [] for g in (0.0, GAMMA) for p in (1, 2)}
+    """At gamma = 0.5. (Before ruling R22, gamma = 0 picked p = 4 in 17 of 20 seeds in both
+    worlds; gamma <= 0 is now refused, so that rate is in the task report only.)"""
+    picks = {1: [], 2: []}
     for true_p, lags in ((1, (1,)), (2, (1, 2))):
         for seed in range(20):
             panel, _ = varx_world(100 + seed, lags=lags)
-            for g in (0.0, GAMMA):
-                picks[(g, true_p)].append(fit_varx(panel, lags=(1, 2, 4), ebic_gamma=g).p)
-    rates = {k: float(np.mean(np.array(v) == k[1])) for k, v in picks.items()}
-    print(f"\nlag picks (gamma, true p): {picks}; rates {rates}")
-    assert rates[(GAMMA, 1)] >= 0.8 and rates[(GAMMA, 2)] >= 0.8
+            picks[true_p].append(fit_varx(panel, lags=(1, 2, 4), ebic_gamma=GAMMA).p)
+    rates = {p: float(np.mean(np.array(v) == p)) for p, v in picks.items()}
+    print(f"\nlag picks at gamma {GAMMA} (true p: picks): {picks}; rates {rates}")
+    assert rates[1] >= 0.8 and rates[2] >= 0.8
+
+
+def test_varx_refuses_a_gamma_that_is_not_positive():
+    panel, _ = varx_world(1)
+    for gamma in (0.0, -0.5):
+        with pytest.raises(ValueError, match="ebic_gamma"):
+            fit_varx(panel, lags=(1,), ebic_gamma=gamma)
 
 
 def test_varx_ridge_explicitly_and_as_fallback_on_a_short_sample():
     panel, _ = varx_world(1)
-    ridge = fit_varx(panel, lags=(1,), ebic_gamma=0.0, method="ridge")
+    ridge = fit_varx(panel, lags=(1,), ebic_gamma=GAMMA, method="ridge")
     assert ridge.method == "ridge" and ridge.fallback_reason is None
     assert all(lam > 0 for lam in ridge.ridge_lambda)
     assert N < ridge.n_params < N * (1 + N + 2)            # effective degrees of freedom
     # 21 rows: 17 observations after lag 4, a dense VARX(2) equation has 19 coefficients
     short = panel_until(panel, panel.quarters[20])
-    fit = fit_varx(short, lags=(2, 4), ebic_gamma=0.0)
+    fit = fit_varx(short, lags=(2, 4), ebic_gamma=GAMMA)
     assert fit.method == "ridge" and fit.fallback_reason is not None
     assert all(math.isfinite(v) for v in np.ravel(fit.A))
     with pytest.raises(ValueError):
-        fit_varx(panel, lags=(1,), ebic_gamma=0.0, method="lasso")
+        fit_varx(panel, lags=(1,), ebic_gamma=GAMMA, method="lasso")
 
 
 def test_varx_refuses_holdout_unless_unlocked():
@@ -550,8 +577,8 @@ def test_varx_refuses_holdout_unless_unlocked():
     panel, _ = varx_world(2, t=40)
     panel = dataclasses.replace(panel, quarters=late, history_quarters=late)
     with pytest.raises(RuntimeError, match="holdout"):
-        fit_varx(panel, lags=(1,), ebic_gamma=0.0)
-    assert fit_varx(panel, lags=(1,), ebic_gamma=0.0, allow_holdout=True).p == 1
+        fit_varx(panel, lags=(1,), ebic_gamma=GAMMA)
+    assert fit_varx(panel, lags=(1,), ebic_gamma=GAMMA, allow_holdout=True).p == 1
 
 
 # --- the shared exogenous forecaster, no look-ahead -------------------------------------------------
@@ -630,7 +657,7 @@ def test_exogenous_forecast_is_fitted_on_the_origin_only_and_keeps_spreads_posit
 def test_varx_simulation_uses_the_exogenous_paths_after_the_first_step():
     panel, _ = varx_world(6)
     info = panel_until(panel, panel.quarters[200])
-    fit = fit_varx(info, lags=(1,), ebic_gamma=0.0)
+    fit = fit_varx(info, lags=(1,), ebic_gamma=GAMMA)
     exog = forecast_exogenous(info, horizon=4, p=1, n_paths=5, rng=np.random.default_rng(0))
     a = simulate_varx(fit, info, exog, np.random.default_rng(1))
     S2 = exog.S.copy()
@@ -683,6 +710,7 @@ def test_random_walk_and_varx_are_scored_on_the_same_origins_horizons_and_exogen
     scores = rolling_forecasts(panel, models, origins=origins, horizons=(1, 2, 4, 8), exog_p=1,
                                exog_model="ar", n_paths=200, seed=0)
     assert scores.origins == list(origins) and scores.horizons == [1, 2, 4, 8]
+    assert scores.primary_target == "J" and list(scores.secondary_targets) == ["rho"]
     by_model = {m: [(q, e) for n, q, e in seen if n == m] for m in models}
     assert by_model["varx"] == by_model["random_walk"]          # same origins, same exog object
     for target in ("J", "rho"):
@@ -713,3 +741,22 @@ def test_rolling_forecasts_refuse_holdout_and_origins_without_every_horizon():
     with pytest.raises(RuntimeError, match="holdout"):
         rolling_forecasts(small, models, origins=[late[20]], horizons=(1,), exog_p=1,
                           n_paths=10, seed=0)
+
+
+def test_the_harness_holdout_unlock_reaches_the_varx_refit():
+    """A synthetic panel labelled 2008Q1-2022Q4 (no real holdout data): the unlock is set once."""
+    late = [quarter_label(quarter_index("2008Q1") + k) for k in range(60)]
+    panel, _ = varx_world(10, t=60)
+    panel = dataclasses.replace(panel, quarters=late, history_quarters=late)
+    models = {"varx": varx_forecaster(lags=(1,), ebic_gamma=GAMMA)}
+    origins = late[40:44]                                   # 2018Q1-2018Q4
+    kw = dict(origins=origins, horizons=(1, 2), exog_p=1, n_paths=20, seed=0)
+    with pytest.raises(RuntimeError, match="holdout"):
+        rolling_forecasts(panel, models, **kw)
+    scores = rolling_forecasts(panel, models, allow_holdout=True, **kw)
+    assert math.isfinite(scores.crps["J"]["varx"]["2"])
+    _, paths = forecast_origin(panel, origins[0], models, horizon=2, exog_p=1, n_paths=20,
+                               seed=0, allow_holdout=True)
+    assert np.isfinite(paths["varx"]).all()
+    with pytest.raises(ValueError, match="allow_holdout"):
+        varx_forecaster(lags=(1,), ebic_gamma=GAMMA, allow_holdout=True)

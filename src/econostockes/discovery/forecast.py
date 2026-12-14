@@ -23,7 +23,9 @@ simulated spread positive.
 Both are fitted by OLS on the cut panel. Shocks are Gaussian with the full residual covariance,
 so shocks that are common across sectors stay common.
 
-Scores, per model, target ("J", "rho") and horizon h, over the origins and the eight sectors:
+Scores, per model, target and horizon h, over the origins and the eight sectors. J is the primary
+(Criterion B) target; rho is secondary and reported only, since its error adds the shared
+S and g forecast errors, and the revaluation forecast error dominates it (ruling R24):
 - RMSE of the ensemble mean;
 - the ensemble CRPS (`crps_ensemble`, the CRPS of the empirical distribution of the paths).
 The per-origin losses (mean over sectors) are kept for the Diebold-Mariano test
@@ -46,9 +48,11 @@ from econostockes.discovery.panel import FIT_END, DiscoveryPanel, quarter_index
 N_SECTORS = 8
 HORIZONS = (1, 2, 4, 8)
 EXOGENOUS_MODELS = ("ar", "var")
-TARGETS = ("J", "rho")
+PRIMARY_TARGET = "J"            # Criterion B is decided on J (ruling R24)
+SECONDARY_TARGETS = ("rho",)    # reported only
+TARGETS = (PRIMARY_TARGET, *SECONDARY_TARGETS)
 
-__all__ = ["DMTest", "EXOGENOUS_MODELS", "ExogenousForecast", "ForecastScores", "Forecaster",
+__all__ = ["DMTest", "EXOGENOUS_MODELS", "PRIMARY_TARGET", "SECONDARY_TARGETS", "ExogenousForecast", "ForecastScores", "Forecaster",
            "HORIZONS", "check_holdout", "crps_ensemble", "density_paths", "diebold_mariano",
            "forecast_exogenous", "forecast_origin", "gaussian_draws", "panel_until",
            "rolling_forecasts"]
@@ -56,7 +60,11 @@ __all__ = ["DMTest", "EXOGENOUS_MODELS", "ExogenousForecast", "ForecastScores", 
 
 @dataclass(frozen=True, eq=False)
 class ExogenousForecast:
-    """Exogenous paths for quarters t0+1 .. t0+H: S (n_paths, H, 8); g, spread (n_paths, H)."""
+    """Exogenous paths for quarters t0+1 .. t0+H: S (n_paths, H, 8); g, spread (n_paths, H).
+
+    `allow_holdout` is the unlock the forecast was made with; forecasters that refit (the VARX)
+    pass it on, so the final evaluation sets it once on the harness.
+    """
 
     origin: str
     S: np.ndarray
@@ -64,6 +72,7 @@ class ExogenousForecast:
     spread: np.ndarray
     p: int
     model: str
+    allow_holdout: bool = False
 
     @property
     def n_paths(self) -> int:
@@ -139,7 +148,8 @@ def _fit_exogenous(z: np.ndarray, p: int, model: str):
 
 
 def forecast_exogenous(info: DiscoveryPanel, *, horizon: int, p: int, n_paths: int,
-                       rng: np.random.Generator, model: str = "ar") -> ExogenousForecast:
+                       rng: np.random.Generator, model: str = "ar",
+                       allow_holdout: bool = False) -> ExogenousForecast:
     """Paths of S, g and the spread for the `horizon` quarters after the last quarter of `info`.
 
     Fitted on `info` only (every quarter of it), so cut the panel at the origin first
@@ -147,6 +157,7 @@ def forecast_exogenous(info: DiscoveryPanel, *, horizon: int, p: int, n_paths: i
     """
     if model not in EXOGENOUS_MODELS:
         raise ValueError(f"model must be one of {EXOGENOUS_MODELS}")
+    check_holdout(info.quarters, allow_holdout)
     if horizon < 1 or p < 1 or n_paths < 1:
         raise ValueError("horizon, p and n_paths must be >= 1")
     n = info.S.shape[1]
@@ -162,7 +173,8 @@ def forecast_exogenous(info: DiscoveryPanel, *, horizon: int, p: int, n_paths: i
         out[:, step] = new
         state = np.concatenate([state[:, 1:], new[:, None]], axis=1)
     return ExogenousForecast(origin=info.quarters[-1], S=out[..., :n], g=out[..., n],
-                             spread=np.exp(out[..., n + 1]), p=p, model=model)
+                             spread=np.exp(out[..., n + 1]), p=p, model=model,
+                             allow_holdout=allow_holdout)
 
 
 # --- scores ---------------------------------------------------------------------------------------
@@ -228,7 +240,8 @@ def forecast_origin(panel: DiscoveryPanel, origin: str, forecasters: Mapping[str
     check_holdout(panel.quarters[:t0 + 1], allow_holdout)
     info = panel_until(panel, origin)
     exog = forecast_exogenous(info, horizon=horizon, p=exog_p, n_paths=n_paths,
-                              rng=np.random.default_rng([seed, t0]), model=exog_model)
+                              rng=np.random.default_rng([seed, t0]), model=exog_model,
+                              allow_holdout=allow_holdout)
     paths = {}
     for name, forecaster in forecasters.items():
         out = np.asarray(forecaster(info, exog, _model_rng(seed, t0, name)), dtype=float)
@@ -254,6 +267,9 @@ class ForecastScores:
     """rmse / crps: target -> model -> str(h) -> float, over origins and sectors.
 
     losses: target -> model -> str(h) -> {"se", "crps"}, one value per origin (mean over sectors).
+    `primary_target` "J" is the Criterion B target. `secondary_targets` ("rho") are reported
+    only: the rho error is the J error plus the error of the shared S and g forecasts, and the
+    revaluation (S) forecast error, common to all models, dominates it (ruling R24).
     """
 
     models: list[str]
@@ -266,6 +282,8 @@ class ForecastScores:
     rmse: dict
     crps: dict
     losses: dict
+    primary_target: str = PRIMARY_TARGET
+    secondary_targets: tuple = SECONDARY_TARGETS
 
     def compare(self, a: str, b: str, *, target: str, horizon: int, loss: str) -> DMTest:
         la = self.losses[target][a][str(horizon)][loss]

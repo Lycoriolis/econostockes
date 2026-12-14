@@ -16,12 +16,12 @@ Selection (`fit_varx`): edges and lag order by one sparsity criterion, on one es
   K = 8 p + 2 candidate regressors. Forward stepwise regression (Gram-Schmidt, so each step is
   exact OLS) builds the path. The path is cut at the minimum of the extended BIC
   n log(RSS / n) + (k + 1) log n + 2 gamma log C(K, k) (Chen & Chen 2008; gamma = `ebic_gamma`,
-  0 gives the plain BIC). Its penalty per parameter per observation is the O(log N / N) of the
-  plan. The selected support is refitted by OLS.
+  which must be > 0, ruling R22). Its penalty per parameter per observation is the
+  O(log N / N) of the plan. The selected support is refitted by OLS.
 - Lag order. The p with the smallest summed equation criterion wins; ties go to the smaller p.
-  With gamma = 0 a larger candidate set can only lower the criterion through chance
-  selections, so larger p is favoured. gamma > 0 charges the candidate-set size (the reason
-  for the extended BIC).
+  gamma > 0 charges the candidate-set size. Without it (the plain BIC, gamma = 0) a larger
+  candidate set can only lower the criterion through chance selections: in planted VARX(1)
+  and VARX(2) worlds it chose p = 4 in 17 of 20 seeds each, so gamma <= 0 is refused.
 - A p is skipped when the dense VARX(p) could not be fitted (n <= K + 1 observations per
   equation), because the BIC path is then not trustworthy near saturation.
 - A dense multivariate BIC was tried first and rejected. A sparse lag-2 structure (8 useful
@@ -47,7 +47,8 @@ Forecasting (`simulate_varx`, `varx_forecaster`). Free simulation from the cut p
 - The exogenous terms at step k use S, spread of quarter t0+k-1: data for k = 1, exogenous
   path m for k >= 2.
 - The shocks are N(0, Sigma).
-`varx_forecaster` refits the VARX at every origin on the cut panel.
+`varx_forecaster` refits the VARX at every origin on the cut panel; it takes the holdout
+unlock from the harness (`exog.allow_holdout`), so the final evaluation sets it once.
 """
 
 import math
@@ -193,8 +194,10 @@ def fit_varx(panel: DiscoveryPanel, *, lags: Sequence[int] = LAGS, ebic_gamma: f
     if method not in METHODS:
         raise ValueError(f"method must be one of {METHODS}")
     lags = sorted({int(p) for p in lags})
-    if not lags or lags[0] < 1 or ebic_gamma < 0:
-        raise ValueError("lags must be >= 1 and ebic_gamma >= 0")
+    if not lags or lags[0] < 1:
+        raise ValueError("lags must be >= 1")
+    if not ebic_gamma > 0:
+        raise ValueError("ebic_gamma must be > 0: at 0 the criterion favours the largest lag set")
     check_holdout(panel.quarters, allow_holdout)
     J, S, spread = panel.J[:, :N], panel.S, panel.spread
     rows = np.arange(lags[-1], len(J))
@@ -281,7 +284,14 @@ def simulate_varx(fit: VARXFit, info: DiscoveryPanel, exog: ExogenousForecast,
 
 
 def varx_forecaster(**fit_kwargs) -> Forecaster:
-    """A forecaster that refits the VARX on the cut panel at every origin (keywords of fit_varx)."""
+    """A forecaster that refits the VARX on the cut panel at every origin (keywords of fit_varx).
+
+    The holdout unlock comes from the harness through `exog.allow_holdout`, not from here.
+    """
+    if "allow_holdout" in fit_kwargs:
+        raise ValueError("pass allow_holdout to forecast_origin / rolling_forecasts instead")
+
     def forecast(info: DiscoveryPanel, exog: ExogenousForecast, rng: np.random.Generator):
-        return simulate_varx(fit_varx(info, **fit_kwargs), info, exog, rng)
+        fit = fit_varx(info, allow_holdout=exog.allow_holdout, **fit_kwargs)
+        return simulate_varx(fit, info, exog, rng)
     return forecast
