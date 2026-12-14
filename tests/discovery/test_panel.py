@@ -5,12 +5,13 @@ import pytest
 from econostockes.discovery import panel as panel_module
 from econostockes.discovery.panel import ERAS, FIT_END, FIT_START, load_discovery_panel
 
-if not (panel_module.RAW / "z1" / "csv").is_dir():
-    pytest.skip("Z.1 raw data not downloaded (data/raw/z1/csv)", allow_module_level=True)
+HAVE_DATA = (panel_module.RAW / "z1" / "csv").is_dir()
 
 
 @pytest.fixture(scope="module")
 def panel():
+    if not HAVE_DATA:
+        pytest.skip("Z.1 raw data not downloaded (data/raw/z1/csv)")
     return load_discovery_panel()
 
 
@@ -88,6 +89,19 @@ def test_truncated_panel_is_a_prefix_of_the_full_one(panel):
     assert short.quarters == panel.quarters[:n]
     for name in ("rho", "J", "S", "g", "Y", "spread"):
         np.testing.assert_array_equal(getattr(short, name), getattr(panel, name)[:n])
+
+
+def test_fred_is_cut_at_max_quarter_before_averaging(panel, monkeypatch):
+    asked = []
+    real = panel_module.load_fred
+
+    def spy(name, last_quarter=None):
+        asked.append(last_quarter)
+        return real(name, last_quarter=last_quarter)
+
+    monkeypatch.setattr(panel_module, "load_fred", spy)
+    load_discovery_panel(max_quarter="1990Q4")
+    assert asked == [1990 * 4 + 3]
 
 
 @pytest.mark.parametrize("max_quarter", ["2015Q1", "2026Q3"])

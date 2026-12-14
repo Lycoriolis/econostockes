@@ -32,56 +32,11 @@ Predictions written before the run (what each fluid law implies for these series
 Usage: uv run python -m experiments.realdata.ns_checks [--start 1952]
 """
 import argparse
-import csv
-import glob
 import math
-import pathlib
 
 import numpy as np
 
-ROOT = pathlib.Path(__file__).resolve().parents[2] / "data" / "raw"
-SECTORS = {"households": "15", "nonfin corporate": "10", "nonfin noncorporate": "11",
-           "federal government": "31", "state and local": "21", "banks": "70",
-           "other financial": None, "rest of world": "26"}
-
-
-def load_z1() -> dict:
-    """Every quarterly Z.1 series, code -> {quarter index: value}; quarter index = year*4 + q-1."""
-    out = {}
-    for f in sorted(glob.glob(str(ROOT / "z1" / "csv" / "*.csv"))):
-        with open(f) as fh:
-            rows = list(csv.reader(fh))
-        if not rows or rows[0][0] != "date" or len(rows) < 2 or ":Q" not in rows[1][0]:
-            continue
-        head = rows[0]
-        for j, code in enumerate(head[1:], 1):
-            if code in out:
-                continue
-            series = {}
-            for r in rows[1:]:
-                y, q = r[0].split(":Q")
-                try:
-                    series[int(y) * 4 + int(q) - 1] = float(r[j])
-                except (ValueError, IndexError):
-                    pass
-            out[code] = series
-    return out
-
-
-def load_fred(name: str) -> dict:
-    """Quarterly mean of a FRED series, quarter index -> value."""
-    acc = {}
-    with open(ROOT / "fred" / f"{name}.csv") as fh:
-        r = csv.reader(fh)
-        next(r)
-        for d, v in r:
-            try:
-                x = float(v)
-            except ValueError:
-                continue
-            y, m = int(d[:4]), int(d[5:7])
-            acc.setdefault(y * 4 + (m - 1) // 3, []).append(x)
-    return {k: float(np.mean(v)) for k, v in acc.items()}
+from econostockes.discovery.z1io import SECTORS, load_fred, load_z1
 
 
 def ols(y, X, lags: int = 4):

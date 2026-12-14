@@ -18,15 +18,15 @@ and first exists in 1952Q4. BAA10Y starts in 1953Q2. The first target quarter is
 spread is used lagged) and the fit window 1953Q3-2014Q4 holds 246 quarters.
 
 Holdout lock: 2015Q1-2026Q3 is refused unless `allow_holdout=True`; values after `max_quarter`
-are dropped before anything is computed.
+are dropped before anything is computed (FRED days after it are not even averaged).
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from experiments.realdata.ns_checks import ROOT as RAW
-from experiments.realdata.ns_checks import SECTORS, load_fred, load_z1
+from econostockes.discovery.z1io import ROOT as RAW
+from econostockes.discovery.z1io import SECTORS, load_fred, load_z1
 
 FIT_START = "1953Q3"
 FIT_END = "2014Q4"
@@ -127,7 +127,7 @@ def load_discovery_panel(max_quarter: str = FIT_END, allow_holdout: bool = False
     gdp = _series(z1, GDP, flows_from, history)
     y_history = np.full(len(history), np.nan)
     y_history[3:] = gdp[3:] + gdp[2:-1] + gdp[1:-2] + gdp[:-3]
-    spread_q = load_fred("BAA10Y")
+    spread_q = load_fred("BAA10Y", last_quarter=last)
     spread_history = np.array([spread_q.get(k, np.nan) for k in history])
 
     rows = slice(first_target - history.start, None)

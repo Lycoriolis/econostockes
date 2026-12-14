@@ -6,10 +6,8 @@ import numpy as np
 import pytest
 from econostockes.discovery import panel as panel_module
 from econostockes.discovery.contenders import SLOTS, build_contender_tensors
-from econostockes.discovery.panel import load_discovery_panel
+from econostockes.discovery.panel import DiscoveryPanel, load_discovery_panel
 
-if not (panel_module.RAW / "z1" / "csv").is_dir():
-    pytest.skip("Z.1 raw data not downloaded (data/raw/z1/csv)", allow_module_level=True)
 
 EXPECTED = {
     "gross_saving_gdp": ("phi", "1953Q3"),
@@ -29,6 +27,8 @@ HISTORY_FIELDS = ("fl_assets", "fl_liabilities", "fu_assets", "fu_liabilities", 
 
 @pytest.fixture(scope="module")
 def panel():
+    if not (panel_module.RAW / "z1" / "csv").is_dir():
+        pytest.skip("Z.1 raw data not downloaded (data/raw/z1/csv)")
     return load_discovery_panel()
 
 
@@ -108,12 +108,17 @@ def test_standardisation_fitted_on_the_window(contenders):
             np.testing.assert_allclose(contenders[name], contenders.raw[name] / contenders.stats.stds[name])
 
 
-def test_holdout_rows_need_frozen_stats(panel):
-    k = 2015 * 4 + 1 - len(panel.quarters)            # relabel the fit rows to end in 2015Q1
-    labels = [f"{(k + i) // 4}Q{(k + i) % 4 + 1}" for i in range(len(panel.quarters))]
-    relabelled = dataclasses.replace(panel, quarters=labels)
+def test_holdout_rows_need_frozen_stats():
+    # no data read: the guard looks at the quarter labels only, before any value
+    empty = np.empty((0, 8))
+    holdout_rows = DiscoveryPanel(
+        quarters=["2014Q4", "2015Q1"], sectors=[str(i) for i in range(8)], rho=empty,
+        rho_prev=empty, J=empty, S=empty, g=empty, Y=empty, spread=empty,
+        continuity_residual=empty, history_quarters=[], fl_assets=empty, fl_liabilities=empty,
+        fu_assets=empty, fu_liabilities=empty, gross_saving=empty, gdp_history=empty,
+        Y_history=empty, spread_history=empty)
     with pytest.raises(RuntimeError, match="holdout"):
-        build_contender_tensors(relabelled)
+        build_contender_tensors(holdout_rows)
 
 
 def test_lagged_definitions(panel, contenders):
