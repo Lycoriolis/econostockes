@@ -146,6 +146,8 @@ def test_weights_must_be_symmetric_nonnegative_with_zero_diagonal(panel, contend
     w[0, 1] = w[1, 0] = 3.0
     weighted = build_contender_tensors(panel, weights=w)
     np.testing.assert_allclose(weighted.raw["gravity"], contenders.raw["gravity"] * w)
+    np.testing.assert_array_equal(weighted.weights, w)                  # the fits' one source
+    np.testing.assert_array_equal(contenders.weights, np.ones((8, 8)) - np.eye(8))
     bad = w.copy(); bad[0, 2] = 2.0
     with pytest.raises(ValueError):
         build_contender_tensors(panel, weights=bad)

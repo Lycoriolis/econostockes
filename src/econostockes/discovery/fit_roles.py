@@ -2,15 +2,16 @@
 
 import numpy as np
 
-def identify_roles(fits, threshold: float, *, variables=None) -> dict:
+def identify_roles(fits, threshold: float, *, winner_share: float, variables=None) -> dict:
     """One variable, one role (§11) over the contender evidence of `fits`.
 
     `variables` maps a contender name to the economic variable behind it (default: itself), so
-    one variable offered in two slots can be caught. A contender with inclusion below
+    one variable offered in two slots can be caught. A contender with bagged inclusion below
     `threshold` is "empty". A variable included at or above it in two or more slots keeps one
-    role only if the same slot carries the larger effect in at least `threshold` of the bags in
-    which any of them is selected and in every era; the winner is then "identified" and the
-    other slots' contenders "excluded"; otherwise all of them are "not identified". A slot is
+    role only if the same slot carries the larger effect in at least `winner_share` of the bags
+    in which any of them is selected, and in every era (era effects come from the same model
+    as the bags); the winner is then "identified" and the other slots' contenders "excluded";
+    otherwise all of them are "not identified". A slot is
     "filled" (with its identified contenders), "not identified", or "empty". Each contender
     must come from one fit only.
     """
@@ -34,7 +35,8 @@ def identify_roles(fits, threshold: float, *, variables=None) -> dict:
             verdicts.update({ev.name: "identified" for _, ev in strong})
         elif len(slots) > 1:
             role, share, era_winners = _winner(strong)
-            if role is not None and share >= threshold and all(w == role for w in era_winners):
+            if (role is not None and share >= winner_share
+                    and all(w == role for w in era_winners)):
                 for _, ev in strong:
                     verdicts[ev.name] = "identified" if ev.slot == role else "excluded"
             else:
@@ -60,8 +62,8 @@ def identify_roles(fits, threshold: float, *, variables=None) -> dict:
         states = {c["verdict"] for c in contenders.values() if c["slot"] == slot}
         entry["verdict"] = ("filled" if entry["identified"] else
                             "not identified" if "not identified" in states else "empty")
-    return {"threshold": float(threshold), "contenders": contenders, "variables": var_out,
-            "slots": slots_out}
+    return {"threshold": float(threshold), "winner_share": float(winner_share),
+            "contenders": contenders, "variables": var_out, "slots": slots_out}
 
 
 def _winner(strong):

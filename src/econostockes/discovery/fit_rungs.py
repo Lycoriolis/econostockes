@@ -13,6 +13,7 @@ from econostockes.discovery.fit_core import (
     assemble,
     bilinear,
     block_bootstrap,
+    check_bagging,
     coefficients,
     era_rows,
     flux_shares,
@@ -41,12 +42,12 @@ class ContenderEvidence:
     slot: str
     coefficient: float          # full sample, penalised
     effect: float               # |flux it carries| / |fitted flux| (variance share for T)
-    inclusion: float            # fraction of bags (folds for rung 2) where it is selected
+    inclusion: float            # fraction of block-bootstrap bags where it is selected
     bag_coefficients: list[float]
     bag_effects: list[float]
     era_coefficients: list[float]   # unpenalised refit per era
     era_t: list[float | None]       # era coefficient / its block-bootstrap sd (None if sd = 0)
-    era_effects: list[float]
+    era_effects: list[float]        # per era, from the same model the bags use (same penalties)
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class RungFit:
     r2: float
     flux_scale: float           # rms of J over the sample
     contenders: dict[str, ContenderEvidence]
+    weights: list[list[float]]  # the w_ij of the contender set fitted
     kind: str = "darcy"
 
 
@@ -92,10 +94,12 @@ class Rung2Fit:
     n_quarters: int
     n_folds: int
     min_gain: float
+    n_bags: int
+    block_len: int
     variants: dict[str, VariantFit]     # "darcy", "circulation", "memory", "circulation+memory"
     circulation_selected: bool
     memory_selected: bool
-    contenders: dict[str, ContenderEvidence]    # the strain contender
+    contenders: dict[str, ContenderEvidence]    # the strain contender, bagged
 
 
 @dataclass(frozen=True)
@@ -163,15 +167,16 @@ def _evidence(names, slots, full, effects, bags, bag_effects, eras, era_t, era_e
 
 def fit_rung1(panel: DiscoveryPanel, contenders: ContenderSet, *, l1_phi: float, l1_c: float,
               n_bags: int, block_len: int, rng: np.random.Generator, phi_names=None,
-              c_names=None, weights=None) -> RungFit:
-    """Joint bilinear Darcy fit with bagged inclusion and per-era refits (module docstring).
+              c_names=None) -> RungFit:
+    """Joint bilinear Darcy fit with bagged inclusion and per-era refits (`discovery.fit`).
 
-    `phi_names` / `c_names` default to every potential / conductance contender of the set;
-    `weights` are the w_ij of the baseline conductance (default 1 off the diagonal, R17).
+    `phi_names` / `c_names` default to every potential / conductance contender of the set.
+    The baseline conductance is the set's own w_ij (`contenders.weights`, R17).
     """
+    check_bagging(n_bags, block_len)
     phi_names = slot_names(contenders, "phi", phi_names)
     c_names = slot_names(contenders, "c", c_names)
-    design = assemble(panel, contenders, phi_names, c_names, weights)
+    design = assemble(panel, contenders, phi_names, c_names)
     t = len(design.quarters)
     everything = np.arange(t)
     full = solve_bilinear(design, everything, l1_phi, l1_c)
@@ -194,7 +199,8 @@ def fit_rung1(panel: DiscoveryPanel, contenders: ContenderSet, *, l1_phi: float,
         eras.append(span)
         era_coefs.append(coefs)
         era_t.append([_t_like(coefs[k], draws[:, k]) for k in range(len(names))])
-        era_effects.append(flux_shares(design, rows, sol))
+        penalised = solve_bilinear(design, rows, l1_phi, l1_c)
+        era_effects.append(flux_shares(design, rows, penalised))
 
     y, G, _, _ = select_rows(design, everything)
     fitted = np.tensordot(full.theta, G, axes=1) @ full.w
@@ -209,7 +215,7 @@ def fit_rung1(panel: DiscoveryPanel, contenders: ContenderSet, *, l1_phi: float,
         block_len=int(block_len), alpha=[float(a) for a in alpha],
         baseline=float(full.theta[0] * design.scale), kappa=kappa,
         r2=float(1 - np.sum((y - fitted)**2) / np.sum((y - y.mean())**2)),
-        flux_scale=design.scale,
+        flux_scale=design.scale, weights=design.weights.tolist(),
         contenders=_evidence(names, slots, coefficients(design, full),
                              flux_shares(design, everything, full),
                              np.array(bags).reshape(n_bags, len(names)),
@@ -229,15 +235,19 @@ def _rung1_flux(design: Design, fit: RungFit) -> tuple[np.ndarray, np.ndarray]:
 
 def fit_temperature(panel: DiscoveryPanel, contenders: ContenderSet, rung1: RungFit, *,
                     l1_T: float, n_bags: int, block_len: int, rng: np.random.Generator,
-                    t_names=None, weights=None) -> RungFit:
-    """Temperature contenders from the squared rung-1 residuals (module docstring).
+                    t_names=None) -> RungFit:
+    """Temperature contenders from the squared rung-1 residuals (`discovery.fit`).
 
-    Fitted on the quarters where every temperature contender and the rung-1 contenders exist.
+    Fitted on the quarters where every temperature contender and the rung-1 contenders exist,
+    with the same w_ij as `rung1` (a contender set with other weights is refused).
     """
+    check_bagging(n_bags, block_len)
     t_names = slot_names(contenders, "T", t_names)
     phi_names = [k for k, e in rung1.contenders.items() if e.slot == "phi"]
     c_names = [k for k, e in rung1.contenders.items() if e.slot == "c"]
-    design = assemble(panel, contenders, phi_names, c_names, weights, start_names=t_names)
+    design = assemble(panel, contenders, phi_names, c_names, start_names=t_names)
+    if not np.array_equal(design.weights, np.asarray(rung1.weights)):
+        raise ValueError("contenders carry other weights w_ij than the rung-1 fit")
     flux, cond = _rung1_flux(design, rung1)
     resid2 = (design.y * design.scale - flux)**2
     scale = float(np.sqrt(np.mean(resid2**2)))
@@ -270,13 +280,13 @@ def fit_temperature(panel: DiscoveryPanel, contenders: ContenderSet, rung1: Rung
         bag_effects.append(eff)
     eras, era_coefs, era_t, era_effects = [], [], [], []
     for span, rows in era_rows(design.quarters):
-        coef, eff = solve(rows, 0.0)
+        coef, _ = solve(rows, 0.0)
         draws = np.array([solve(rows[block_bootstrap(len(rows), block_len, rng)], 0.0)[0][1:]
                           for _ in range(n_bags)]).reshape(n_bags, m - 1)
         eras.append(span)
         era_coefs.append(coef[1:])
         era_t.append([_t_like(coef[1 + k], draws[:, k]) for k in range(m - 1)])
-        era_effects.append(eff)
+        era_effects.append(solve(rows, 1.0)[1])
     fitted = X.reshape(-1, m) @ full
     flat = target.reshape(-1)
     return RungFit(
@@ -284,7 +294,7 @@ def fit_temperature(panel: DiscoveryPanel, contenders: ContenderSet, rung1: Rung
         penalties={"l1_T": float(l1_T)}, n_bags=int(n_bags), block_len=int(block_len),
         alpha=list(rung1.alpha), baseline=float(full[0]), kappa=rung1.kappa,
         r2=float(1 - np.sum((flat - fitted)**2) / np.sum((flat - flat.mean())**2)),
-        flux_scale=design.scale, kind="temperature",
+        flux_scale=design.scale, weights=design.weights.tolist(), kind="temperature",
         contenders=_evidence(t_names, ["T"] * len(t_names), full[1:], effects,
                              np.array(bags).reshape(n_bags, m - 1),
                              np.array(bag_effects).reshape(n_bags, m - 1),
@@ -340,22 +350,53 @@ def _predict(design, idx, sol, F):
     return y, fitted
 
 
+def _strain_share(design, idx, sol, F) -> float:
+    """|inflow carried by the strain memory| / |fitted inflow| on rows idx."""
+    _, G, _, f = select_rows(design, idx, F)
+    total = np.linalg.norm(np.tensordot(sol.theta, G, axes=1) @ sol.w + f @ sol.v)
+    return float(np.linalg.norm(f[:, -1] * sol.v[-1]) / total) if total > 0 else 0.0
+
+
+def _strain_bag(design, idx, x, mem_taus, min_gain):
+    """One bag: rung 1 and the memory variant fitted on the bag's quarters, compared on the
+    quarters the bag left out. Returns (mem_gain, share), both 0 unless the gain > min_gain."""
+    out = np.setdiff1d(np.arange(design.y.shape[0]), idx)
+    if not len(out):
+        return 0.0, 0.0
+    base, F0, _ = _fit_variant(design, idx, None, None, mem_taus)
+    mem, F, _ = _fit_variant(design, idx, None, x, mem_taus)
+    y, fit0 = _predict(design, out, base, F0)
+    _, fit1 = _predict(design, out, mem, F)
+    if 1 - np.sum((y - fit1)**2) / np.sum((y - fit0)**2) <= min_gain:
+        return 0.0, 0.0
+    return float(mem.v[-1] * design.scale), _strain_share(design, idx, mem, F)
+
+
 def fit_rung2(panel: DiscoveryPanel, contenders: ContenderSet, *, n_folds: int,
-              min_gain: float, phi_names=None, c_names=None,
-              strain_name: str = "credit_growth_3y", mem_taus=MEM_TAUS,
-              weights=None) -> Rung2Fit:
-    """Circulation and strain memory against rung 1 by blocked K-fold (module docstring).
+              min_gain: float, n_bags: int, block_len: int, rng: np.random.Generator,
+              phi_names=None, c_names=None, strain_name: str = "credit_growth_3y",
+              mem_taus=MEM_TAUS) -> Rung2Fit:
+    """Circulation and strain memory against rung 1 (`discovery.fit`).
 
     Unpenalised refits on the given support (`phi_names`, `c_names`; default every contender
     of the slot): a lasso would let the unpenalised circulation absorb the shrunken alpha.
     Every variant, rung 1 included, is fitted on the quarters where the strain contender exists.
-    A component is selected when its held-out gain over rung 1 exceeds `min_gain`.
+    A component is selected when its blocked K-fold held-out gain over rung 1 exceeds
+    `min_gain`. The strain contender's evidence is bagged like rung 1's: in each of `n_bags`
+    moving-block bootstrap resamples of quarters, rung 1 and the memory variant are fitted on
+    the bag and compared on the quarters it left out; the term is selected in that bag when
+    the gain there exceeds `min_gain`.
     """
+    if n_folds < 2:
+        raise ValueError(f"n_folds must be >= 2 (got {n_folds})")
+    check_bagging(n_bags, block_len)
     phi_names = slot_names(contenders, "phi", phi_names)
     c_names = slot_names(contenders, "c", c_names)
     slot_names(contenders, "strain", [strain_name])
-    design = assemble(panel, contenders, phi_names, c_names, weights, start_names=[strain_name])
+    design = assemble(panel, contenders, phi_names, c_names, start_names=[strain_name])
     t, n = design.y.shape
+    if n_folds > t:
+        raise ValueError(f"n_folds ({n_folds}) exceeds the {t} quarters of the sample")
     start = panel.quarters.index(design.quarters[0])
     x = np.asarray(contenders[strain_name][start:], dtype=float)
     F_circ = np.broadcast_to(np.vstack([np.eye(n - 1), -np.ones(n - 1)]), (t, n, n - 1))
@@ -385,7 +426,7 @@ def fit_rung2(panel: DiscoveryPanel, contenders: ContenderSet, *, n_folds: int,
             circulation = ((r[:, None] - r[None, :]) / n).tolist()
         if xs is not None:
             mem_gain = float(sol.v[-1] * design.scale)
-        if eras and (fc is not None or xs is not None):
+        if fc is not None or xs is not None:
             era_inflow, era_mem = [], []
             for _, rows in eras:
                 es, _, _ = _fit_variant(design, rows, fc, xs,
@@ -406,18 +447,27 @@ def fit_rung2(panel: DiscoveryPanel, contenders: ContenderSet, *, n_folds: int,
 
     memory = variants["memory"]
     sol, F, _ = _fit_variant(design, everything, None, x, [memory.mem_tau])
-    _, G, _, f = select_rows(design, everything, F)
-    total = np.linalg.norm(np.tensordot(sol.theta, G, axes=1) @ sol.w + f @ sol.v)
-    effect = float(np.linalg.norm(f[:, -1] * sol.v[-1]) / total) if total > 0 else 0.0
+    bags = np.array([_strain_bag(design, block_bootstrap(t, block_len, rng), x, mem_taus,
+                                 min_gain) for _ in range(n_bags)])
+    era_t, era_effects = [], []
+    for (_, rows), coef in zip(eras, memory.era_mem_gain, strict=True):
+        draws = np.array([_fit_variant(design, rows[block_bootstrap(len(rows), block_len, rng)],
+                                       None, x, [memory.mem_tau])[0].v[-1] * design.scale
+                          for _ in range(n_bags)])
+        era_t.append(_t_like(coef, draws))
+        es, Fe, _ = _fit_variant(design, rows, None, x, [memory.mem_tau])
+        era_effects.append(_strain_share(design, rows, es, Fe))
     strain = ContenderEvidence(
-        name=strain_name, slot="strain", coefficient=memory.mem_gain, effect=effect,
-        inclusion=float(np.mean(np.array(memory.fold_gains) > min_gain)),
-        bag_coefficients=[], bag_effects=[], era_coefficients=list(memory.era_mem_gain or []),
-        era_t=[], era_effects=[])
+        name=strain_name, slot="strain", coefficient=memory.mem_gain,
+        effect=_strain_share(design, everything, sol, F),
+        inclusion=float(np.mean(bags[:, 0] != 0)),
+        bag_coefficients=[float(b) for b in bags[:, 0]],
+        bag_effects=[float(b) for b in bags[:, 1]],
+        era_coefficients=list(memory.era_mem_gain), era_t=era_t, era_effects=era_effects)
     return Rung2Fit(
         sample=[design.quarters[0], design.quarters[-1]], n_quarters=t, n_folds=int(n_folds),
-        min_gain=float(min_gain), variants=variants,
-        circulation_selected=variants["circulation"].heldout_gain > min_gain,
+        min_gain=float(min_gain), n_bags=int(n_bags), block_len=int(block_len),
+        variants=variants, circulation_selected=variants["circulation"].heldout_gain > min_gain,
         memory_selected=memory.heldout_gain > min_gain, contenders={strain_name: strain})
 
 
@@ -485,11 +535,11 @@ def _boundary_p(lr: float) -> float:
 
 
 def fit_rung3(panel: DiscoveryPanel, contenders: ContenderSet, *, alpha: float, phi_names=None,
-              c_names=None, tau_max: float = 8.0, weights=None) -> Rung3Fit:
-    """Homogeneous inertia tau and the common-factor test (module docstring); unpenalised."""
+              c_names=None, tau_max: float = 8.0) -> Rung3Fit:
+    """Homogeneous inertia tau and the common-factor test (`discovery.fit`); unpenalised."""
     phi_names = slot_names(contenders, "phi", phi_names)
     c_names = slot_names(contenders, "c", c_names)
-    design = assemble(panel, contenders, phi_names, c_names, weights)
+    design = assemble(panel, contenders, phi_names, c_names)
     t, n = design.y.shape
     theta0 = solve_bilinear(design, np.arange(t), 0.0, 0.0).theta     # warm start: static Darcy
     taus = [tc for tc in TAU_GRID if tc <= tau_max]
@@ -578,13 +628,16 @@ def _law_fit(design, sol, law, law0, law_bounds):
 
 
 def fit_rung4(panel: DiscoveryPanel, contenders: ContenderSet, *, alpha: float, phi_names=None,
-              c_names=None, weights=None) -> Rung4Fit:
-    """Forchheimer against Carreau after the 1/Baa spread conductance (module docstring)."""
+              c_names=None) -> Rung4Fit:
+    """Forchheimer against Carreau after the 1/Baa spread conductance (`discovery.fit`)."""
     phi_names = slot_names(contenders, "phi", phi_names)
     c_names = slot_names(contenders, "c", c_names)
-    if SPREAD_CONTROL not in c_names and contenders.slots.get(SPREAD_CONTROL) == "c":
+    if contenders.slots.get(SPREAD_CONTROL) != "c":
+        raise ValueError(f"rung 4 needs the 1/Baa spread control: {SPREAD_CONTROL!r} must be a "
+                         "conductance contender of the set")
+    if SPREAD_CONTROL not in c_names:
         c_names.append(SPREAD_CONTROL)
-    design = assemble(panel, contenders, phi_names, c_names, weights)
+    design = assemble(panel, contenders, phi_names, c_names)
     t, n = design.y.shape
     sol = solve_bilinear(design, np.arange(t), 0.0, 0.0)
     sse_lin = sol.sse

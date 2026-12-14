@@ -12,6 +12,7 @@ from econostockes.discovery.panel import ERAS, FIT_END, DiscoveryPanel, quarter_
 
 _MAX_ITER = 500
 _TOL = 1e-10
+MIN_ERA_QUARTERS = 12   # an era cut shorter than this by the sample start is refused
 
 
 # --- design -------------------------------------------------------------------------------------
@@ -27,6 +28,7 @@ class Design:
     phi_names: list[str]
     c_names: list[str]
     penalty: "Penalty"
+    weights: np.ndarray  # (n, n) the w_ij of the contender set
 
     @property
     def n_alpha(self) -> int:
@@ -51,6 +53,11 @@ def slot_names(contenders: ContenderSet, slot: str, names) -> list[str]:
     return list(names)
 
 
+def contender_weights(contenders: ContenderSet, n: int) -> np.ndarray:
+    """The w_ij the edge contenders were built with (1 off the diagonal if none recorded)."""
+    return check_weights(getattr(contenders, "weights", None), n)
+
+
 def check_weights(weights, n: int) -> np.ndarray:
     if weights is None:
         return np.ones((n, n)) - np.eye(n)
@@ -66,7 +73,12 @@ def node_flux(cond: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.einsum("tij,tj->ti", cond, x) - cond.sum(axis=2) * x
 
 
-def assemble(panel, contenders, phi_names, c_names, weights, start_names=()) -> Design:
+def assemble(panel, contenders, phi_names, c_names, start_names=()) -> Design:
+    """The sample from the first quarter where every named contender exists to the end.
+
+    The baseline conductance is the contender set's own w_ij, the weights its edge contenders
+    already carry, so c = theta_0 w + sum theta_m C_m has a single source of w.
+    """
     check_window(panel, contenders)
     n = len(panel.sectors)
     used = [*phi_names, *c_names, *start_names]
@@ -82,7 +94,8 @@ def assemble(panel, contenders, phi_names, c_names, weights, start_names=()) -> 
     columns += [np.asarray(contenders[k][start:], dtype=float)[:, :, None] for k in phi_names]
     basis = np.concatenate(columns, axis=2)
     off = ~np.eye(n, dtype=bool)
-    cond = [np.broadcast_to(check_weights(weights, n), (t, n, n))]
+    weights = contender_weights(contenders, n)
+    cond = [np.broadcast_to(weights, (t, n, n))]
     cond += [np.where(off, np.asarray(contenders[k][start:], dtype=float), 0.0) for k in c_names]
     cond = np.stack(cond)
     if not (np.isfinite(basis).all() and np.isfinite(cond).all() and np.isfinite(J).all()):
@@ -92,8 +105,8 @@ def assemble(panel, contenders, phi_names, c_names, weights, start_names=()) -> 
     G = np.einsum("mtij,tjp->mtip", cond, basis) - cond.sum(axis=3)[..., None] * basis[None]
     penalty = penalty_scales(G[0], cond, n - 1)
     return Design(quarters=list(panel.quarters[start:]), y=J / scale, scale=scale, basis=basis,
-                   cond=cond, G=G, phi_names=list(phi_names), c_names=list(c_names),
-                   penalty=penalty)
+                  cond=cond, G=G, phi_names=list(phi_names), c_names=list(c_names),
+                  penalty=penalty, weights=weights)
 
 
 def residual_rms(x: np.ndarray, span: np.ndarray) -> float:
@@ -117,21 +130,38 @@ def penalty_scales(g_base: np.ndarray, cond: np.ndarray, n_alpha: int) -> Penalt
     edges = cond[:, :, off].reshape(len(cond), -1)
     level = np.sqrt(np.mean(edges**2, axis=1))
     spread = np.array([level[0]] + [residual_rms(e, edges[0][:, None]) for e in edges[1:]])
-    return Penalty(phi=phi, level=level, excess=spread,
-                    s_hat=math.sqrt(2.0 * np.mean(np.sum(cond[0]**2, axis=2))))
+    # inflow sum_j w_ij (phi_j - phi_i) of iid unit-variance phi: variance
+    # sum_j w_ij^2 + (sum_j w_ij)^2 at node i; s_hat is its rms over nodes and quarters.
+    w = cond[0]
+    s_hat = math.sqrt(float(np.mean(np.sum(w**2, axis=2) + np.sum(w, axis=2)**2)))
+    # Both inflow scales are per unit of conductance level (divided by the rms of w), so that
+    # rescaling every conductance, a change of units, leaves the penalties unchanged.
+    return Penalty(phi=phi / level[0], level=level, excess=spread, s_hat=s_hat / level[0])
+
+
+def check_bagging(n_bags: int, block_len: int) -> None:
+    if n_bags < 1 or block_len < 1:
+        raise ValueError(f"n_bags and block_len must be >= 1 (got {n_bags}, {block_len})")
 
 
 def block_bootstrap(t: int, block_len: int, rng: np.random.Generator) -> np.ndarray:
+    """Moving-block bootstrap of t quarter indices (blocks of block_len, cut to t)."""
+    if block_len < 1:
+        raise ValueError(f"block_len must be >= 1 (got {block_len})")
     block_len = min(block_len, t)
     starts = rng.integers(0, t - block_len + 1, size=-(-t // block_len))
     return (starts[:, None] + np.arange(block_len)).ravel()[:t]
 
 
 def era_rows(quarters: list[str]) -> list[tuple[list[str], np.ndarray]]:
+    """Each era of ERAS cut to the sample: ([first, last], rows). Too short a cut raises."""
     keys = np.array([quarter_index(q) for q in quarters])
     out = []
     for first, last in ERAS:
         rows = np.flatnonzero((keys >= quarter_index(first)) & (keys <= quarter_index(last)))
+        if 0 < len(rows) < MIN_ERA_QUARTERS:
+            raise ValueError(f"era {first}-{last} keeps only {len(rows)} quarters of the sample "
+                             f"(minimum {MIN_ERA_QUARTERS})")
         if len(rows):
             out.append(([quarters[rows[0]], quarters[rows[-1]]], rows))
     return out
@@ -223,7 +253,7 @@ class Penalty:
     phi: np.ndarray     # (P,) 0 for alpha; see penalty_scales
     level: np.ndarray   # (M,) rms of each conductance off the diagonal (baseline w first)
     excess: np.ndarray  # (M,) rms of each conductance contender beyond the baseline
-    s_hat: float        # rms inflow of a unit-variance potential independent across nodes, c = w
+    s_hat: float        # rms inflow at c = w of a unit-variance potential iid across nodes
 
 
 @dataclass(frozen=True)
@@ -236,7 +266,7 @@ class Solution:
 
 
 def bilinear(y, G, basis, F, pen: "Penalty", l1_phi, l1_c, theta0, w0=None) -> Solution:
-    """y (R,), G (M, R, P), basis (R, P), F (R, Q) or None; see the module docstring."""
+    """y (R,), G (M, R, P), basis (R, P), F (R, Q) or None; method in `discovery.fit`."""
     r_obs = y.size
     m, _, p = G.shape
     q = 0 if F is None else F.shape[1]

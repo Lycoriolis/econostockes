@@ -36,9 +36,9 @@ QUARTERS = [quarter_label(quarter_index(FIT_START) + k) for k in range(246)]
 PHI_NAMES = ("gross_saving_gdp", "net_fin_worth_gdp", "leverage_ratio", "val_return_4q_lag")
 C_NAMES = ("inv_spread", "pair_mass", "gravity")
 L1 = 0.05      # penalties for every test, fixed before the recovery rates were looked at
-# Rung-2 held-out gain needed to select a component. 0 selected a null circulation in 1 of 5
-# seeds (null gains up to +0.0076 over 13 seeds, memory up to +0.0022); 0.01 was set after
-# seeing that. Stage 0 freezes the real value.
+# Rung-2 held-out gain needed to select a component: an uncalibrated working value for these
+# tests, set after seeing that 0 selected null components. Stage 0 freezes the real one; the
+# false-selection rate it gives is measured (not assumed) in test_rung2_false_selection_rates.
 MIN_GAIN = 0.01
 SLOTS = {**dict.fromkeys(PHI_NAMES, "phi"), **dict.fromkeys(C_NAMES, "c"),
          "gross_turnover_vol": "T", "val_return_4q_vol": "T", "credit_growth_3y": "strain"}
@@ -68,14 +68,16 @@ def make_panel(J8, rho, rho_prev, quarters=QUARTERS):
         gdp_history=ones, Y_history=ones, spread_history=ones)
 
 
-def make_contenders(standardized, slots, stds, first_valid=None, quarters=QUARTERS):
+def make_contenders(standardized, slots, stds, first_valid=None, quarters=QUARTERS,
+                    weights=None):
     first_valid = first_valid or {}
     return ContenderSet(
         quarters=list(quarters), standardized=standardized, raw=dict(standardized),
         slots={k: slots[k] for k in standardized},
         first_valid={k: first_valid.get(k, quarters[0]) for k in standardized},
         stats=FitStandardization(means=dict.fromkeys(standardized, 0.0),
-                                 stds={k: stds.get(k, 1.0) for k in standardized}))
+                                 stds={k: stds.get(k, 1.0) for k in standardized}),
+        weights=weights)
 
 
 def world(seed, *, gs=0.5, lev=0.4, kappa=0.0, baseline_share=0.5, c_bar=0.002, snr=1.0, tau=0.0,
@@ -164,7 +166,8 @@ def world(seed, *, gs=0.5, lev=0.4, kappa=0.0, baseline_share=0.5, c_bar=0.002, 
                     **{k: edges[k] for k in C_NAMES}, **nodes_t,
                     "credit_growth_3y": std["credit_growth_3y"]}
     stds = {"net_fin_worth_gdp": float(rho_prev.std())}
-    truth = dict(alpha=alpha, kappa=kappa, gs=gs, lev=lev, conductance=conductance, curl=w,
+    phi = alpha + kappa * rho_prev + x_phi @ beta
+    truth = dict(alpha=alpha, kappa=kappa, gs=gs, lev=lev, phi=phi, conductance=conductance, curl=w,
                  temperature=heat, sd_j=sd_j, x_std=x_std, x_edge=edges["x_c"])
     panel = make_panel(inflows, rho, rho_prev)
     return panel, standardized, stds, truth
@@ -269,6 +272,63 @@ def test_rung1_reports_era_refits(planted_rung1):
         assert all(t > 2 for t in ev.era_t), (name, ev.era_t)
 
 
+def test_rung1_recovers_planted_kappa_sign_and_size():
+    """kappa = beta(net_fin_worth) / sd(rho): compared with the planted kappa in the gauge
+    Var(phi) = 1, i.e. kappa / sd(planted phi). Planted at a level rung 1 detects (0.8;
+    at 0.3 inclusion is about 0.4, see the task report). Tolerance +-50%, set beforehand."""
+    panel, std, stds, truth = world(12, kappa=0.8, lev=0.0)
+    cs = contender_set(std, stds, PHI_NAMES + C_NAMES)
+    fit = fit_rung1(panel, cs, l1_phi=L1, l1_c=L1, n_bags=20, block_len=8,
+                    rng=np.random.default_rng(12))
+    gauge = truth["kappa"] / truth["phi"].std()
+    print("kappa fitted", fit.kappa, "planted (gauge)", gauge,
+          "inclusion", fit.contenders["net_fin_worth_gdp"].inclusion)
+    assert fit.kappa > 0
+    assert 0.5 * gauge < fit.kappa < 1.5 * gauge
+    assert fit.kappa == pytest.approx(
+        fit.contenders["net_fin_worth_gdp"].coefficient / stds["net_fin_worth_gdp"])
+
+
+def test_baseline_conductance_uses_the_contender_set_weights():
+    """One source of w: doubling w and the edge contenders that carry it only halves theta."""
+    panel, std, stds, _ = world(0)
+    unit = contender_set(std, stds, PHI_NAMES + C_NAMES)
+    doubled = make_contenders({k: std[k] * (2.0 if SLOTS[k] == "c" else 1.0)
+                               for k in PHI_NAMES + C_NAMES}, SLOTS, stds, weights=2.0 * OFF)
+    a, b = (fit_rung1(panel, cs, l1_phi=L1, l1_c=L1, n_bags=1, block_len=8,
+                      rng=np.random.default_rng(0)) for cs in (unit, doubled))
+    assert b.weights == (2.0 * OFF).tolist()
+    assert b.r2 == pytest.approx(a.r2, abs=1e-9)
+    assert b.baseline == pytest.approx(a.baseline / 2, rel=1e-6)
+    for name in PHI_NAMES:
+        assert b.contenders[name].coefficient == pytest.approx(
+            a.contenders[name].coefficient, abs=1e-7)
+    for name in C_NAMES:
+        assert b.contenders[name].coefficient == pytest.approx(
+            a.contenders[name].coefficient / 2, rel=1e-6, abs=1e-12)
+
+
+def test_bad_arguments_raise_clear_errors():
+    panel, std, stds, _ = world(0)
+    cs = contender_set(std, stds, PHI_NAMES + C_NAMES)
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="block_len"):
+        fit_rung1(panel, cs, l1_phi=L1, l1_c=L1, n_bags=1, block_len=0, rng=rng)
+    with pytest.raises(ValueError, match="n_bags"):
+        fit_rung1(panel, cs, l1_phi=L1, l1_c=L1, n_bags=0, block_len=8, rng=rng)
+    late = contender_set(std, stds, PHI_NAMES + C_NAMES, first_valid={"leverage_ratio": "1973Q1"})
+    with pytest.raises(ValueError, match="era 1953Q3-1973Q4 keeps only 4 quarters"):
+        fit_rung1(panel, late, l1_phi=L1, l1_c=L1, n_bags=1, block_len=8, rng=rng)
+    with_strain = contender_set(std, stds, PHI_NAMES + C_NAMES + ("credit_growth_3y",),
+                                first_valid={"credit_growth_3y": "1956Q1"})
+    with pytest.raises(ValueError, match="n_folds"):
+        fit_rung2(panel, with_strain, n_folds=1, min_gain=MIN_GAIN, n_bags=1, block_len=8,
+                  rng=rng)
+    no_spread = contender_set(std, stds, PHI_NAMES + ("pair_mass",))
+    with pytest.raises(ValueError, match="inv_spread"):
+        fit_rung4(panel, no_spread, alpha=0.05)
+
+
 def test_rung1_result_is_plain_json(planted_rung1):
     fit, *_ = planted_rung1
     text = json.dumps(dataclasses.asdict(fit), allow_nan=False)
@@ -327,13 +387,27 @@ def test_temperature_recovers_planted_turnover_volatility():
     assert inc["val_return_4q_vol"] < 0.5
 
 
+def test_temperature_refuses_contenders_with_other_weights_than_rung1():
+    panel, std, stds, _ = world(3)
+    names = PHI_NAMES + C_NAMES + ("gross_turnover_vol",)
+    unit = contender_set(std, stds, names)
+    other = make_contenders({k: std[k] * (2.0 if SLOTS[k] == "c" else 1.0) for k in names},
+                            SLOTS, stds, weights=2.0 * OFF)
+    r1 = fit_rung1(panel, unit, l1_phi=L1, l1_c=L1, n_bags=1, block_len=8,
+                   rng=np.random.default_rng(1))
+    with pytest.raises(ValueError, match="weights"):
+        fit_temperature(panel, other, r1, l1_T=L1, n_bags=1, block_len=8,
+                        rng=np.random.default_rng(2))
+
+
 # --- rung 2 -------------------------------------------------------------------------------------
 
-def rung2(seed, **kw):
+def rung2(seed, n_bags=20, **kw):
     panel, std, stds, truth = world(seed, **kw)
     cs = contender_set(std, stds, PHI_NAMES + C_NAMES + ("credit_growth_3y",),
                        first_valid={"credit_growth_3y": "1956Q1"})
-    fit = fit_rung2(panel, cs, n_folds=5, min_gain=MIN_GAIN)
+    fit = fit_rung2(panel, cs, n_folds=5, min_gain=MIN_GAIN, n_bags=n_bags, block_len=8,
+                    rng=np.random.default_rng(seed + 200))
     return fit, truth
 
 
@@ -342,7 +416,7 @@ def test_rung2_recovers_planted_circulation_on_the_strain_sample():
     # variation of c: here c is proportional to 1/spread (no constant part). At SNR 1 this W
     # is found in only part of the seeds (rates in the task report), so this checks the
     # estimator at SNR 4.
-    fit, truth = rung2(4, curl=0.5, baseline_share=0.0, snr=4.0)
+    fit, truth = rung2(4, n_bags=2, curl=0.5, baseline_share=0.0, snr=4.0)
     circ = fit.variants["circulation"]
     planted = truth["curl"].sum(axis=1)
     got = np.asarray(circ.circulation_inflow)
@@ -358,16 +432,28 @@ def test_rung2_recovers_planted_circulation_on_the_strain_sample():
 
 
 @pytest.mark.slow
-def test_rung2_does_not_select_zero_circulation_or_memory():
-    fit, _ = rung2(5)
-    print("rung 2 held-out gains (null):",
-          {k: round(v.heldout_gain, 4) for k, v in fit.variants.items()})
-    assert not fit.circulation_selected
-    assert not fit.memory_selected
+def test_rung2_false_selection_rates():
+    """No W and no memory planted, in the worlds of the positive tests: the circulation world
+    (c proportional to 1/spread, SNR 4) and the memory world (default). Seeds 20-27, all of
+    them. Bound: the held-out rule at MIN_GAIN may select a null component in at most 2 of 8
+    worlds; observed when this test was written: circulation 1/8 (seed 20, gain 0.0105) in
+    the circulation world, 0/8 in the default world; memory 0/8 in both; bagged strain
+    inclusion 0.0 in every world. MIN_GAIN itself is left to Stage 0."""
+    seeds = range(20, 28)
+    for label, kw in (("circulation world", dict(baseline_share=0.0, snr=4.0)),
+                      ("memory world", {})):
+        fits = [rung2(seed, **kw)[0] for seed in seeds]
+        circ = sum(f.circulation_selected for f in fits)
+        mem = sum(f.memory_selected for f in fits)
+        inclusion = [f.contenders["credit_growth_3y"].inclusion for f in fits]
+        print(f"{label}: circulation {circ}/8, memory {mem}/8, strain inclusion {inclusion}, "
+              f"circulation gains {[round(f.variants['circulation'].heldout_gain, 4) for f in fits]}")
+        assert circ <= 2 and mem <= 2
+        assert np.mean(inclusion) < 0.2
 
 
 def test_rung2_pure_cycle_circulation_is_invisible_in_node_balances():
-    fit, _ = rung2(6, curl=0.5, cycle=True)
+    fit, _ = rung2(6, n_bags=2, curl=0.5, cycle=True)
     assert not fit.circulation_selected
 
 
@@ -376,9 +462,13 @@ def test_rung2_recovers_planted_strain_memory():
     fit, _ = rung2(7, mem=0.5, mem_tau=1.0)
     mem = fit.variants["memory"]
     print("memory:", mem.mem_gain, mem.mem_tau, mem.heldout_gain)
+    strain = fit.contenders["credit_growth_3y"]
     assert fit.memory_selected
     assert mem.mem_gain > 0
-    assert fit.contenders["credit_growth_3y"].slot == "strain"
+    assert strain.slot == "strain"
+    assert strain.inclusion >= 0.9
+    assert len(strain.bag_coefficients) == len(strain.bag_effects) == 20
+    assert len(strain.era_coefficients) == len(strain.era_t) == len(strain.era_effects) == 3
 
 
 # --- rung 3 -------------------------------------------------------------------------------------
@@ -451,7 +541,7 @@ def evidence(name, slot, inclusion, bag_effects, era_effects, coefficient=1.0):
 def fake_fit(*evs):
     return RungFit(rung=1, sample=[QUARTERS[0], QUARTERS[-1]], n_quarters=246, eras=[],
                    penalties={}, n_bags=len(evs[0].bag_effects), block_len=8, alpha=[0.0] * N,
-                   baseline=1.0, kappa=None, r2=0.5, flux_scale=1.0,
+                   baseline=1.0, kappa=None, r2=0.5, flux_scale=1.0, weights=OFF.tolist(),
                    contenders={e.name: e for e in evs})
 
 
@@ -460,7 +550,7 @@ def test_identify_roles_flags_a_variable_with_an_unstable_winner_across_slots():
                      evidence("x_c", "c", 1.0, [0.1, 0.3, 0.1, 0.3], [0.1, 0.2, 0.1]),
                      evidence("g", "phi", 0.95, [0.2] * 4, [0.2] * 3),
                      evidence("n", "c", 0.2, [0.0, 0.0, 0.0, 0.1], [0.0] * 3))]
-    roles = identify_roles(fits, 0.8, variables={"x_phi": "x", "x_c": "x"})
+    roles = identify_roles(fits, 0.8, winner_share=0.8, variables={"x_phi": "x", "x_c": "x"})
     assert roles["variables"]["x"]["verdict"] == "not identified"
     assert roles["contenders"]["x_phi"]["verdict"] == "not identified"
     assert roles["contenders"]["x_c"]["verdict"] == "not identified"
@@ -475,7 +565,7 @@ def test_identify_roles_flags_a_variable_with_an_unstable_winner_across_slots():
 def test_identify_roles_keeps_a_consistent_winner_and_excludes_the_other_slot():
     fits = [fake_fit(evidence("x_phi", "phi", 1.0, [0.3, 0.3, 0.3, 0.3], [0.2, 0.3, 0.2]),
                      evidence("x_c", "c", 0.9, [0.1, 0.1, 0.0, 0.1], [0.1, 0.1, 0.1]))]
-    roles = identify_roles(fits, 0.8, variables={"x_phi": "x", "x_c": "x"})
+    roles = identify_roles(fits, 0.8, winner_share=0.8, variables={"x_phi": "x", "x_c": "x"})
     assert roles["variables"]["x"] == {**roles["variables"]["x"], "verdict": "identified",
                                        "role": "phi"}
     assert roles["contenders"]["x_phi"]["verdict"] == "identified"
@@ -483,23 +573,65 @@ def test_identify_roles_keeps_a_consistent_winner_and_excludes_the_other_slot():
     assert roles["slots"]["c"]["verdict"] == "empty"
 
 
+def test_identify_roles_takes_separate_inclusion_and_winner_share_thresholds():
+    # phi wins 3 of 4 bags (share 0.75) and every era; both contenders pass inclusion 0.8
+    fits = [fake_fit(evidence("x_phi", "phi", 1.0, [0.3, 0.3, 0.3, 0.1], [0.2, 0.2, 0.2]),
+                     evidence("x_c", "c", 0.9, [0.1, 0.1, 0.1, 0.3], [0.1, 0.1, 0.1]))]
+    lenient = identify_roles(fits, 0.8, winner_share=0.7, variables={"x_phi": "x", "x_c": "x"})
+    strict = identify_roles(fits, 0.8, winner_share=0.8, variables={"x_phi": "x", "x_c": "x"})
+    assert lenient["variables"]["x"]["winner_share"] == 0.75
+    assert lenient["variables"]["x"]["verdict"] == "identified"
+    assert strict["variables"]["x"]["verdict"] == "not identified"
+    assert identify_roles(fits, 0.95, winner_share=0.7,
+                          variables={"x_phi": "x", "x_c": "x"})["contenders"]["x_c"][
+        "verdict"] == "empty"
+
+
 def test_identify_roles_flags_a_winner_that_changes_across_eras():
     fits = [fake_fit(evidence("x_phi", "phi", 1.0, [0.3] * 4, [0.2, 0.05, 0.2]),
                      evidence("x_c", "c", 1.0, [0.1] * 4, [0.1, 0.2, 0.1]))]
-    roles = identify_roles(fits, 0.8, variables={"x_phi": "x", "x_c": "x"})
+    roles = identify_roles(fits, 0.8, winner_share=0.8, variables={"x_phi": "x", "x_c": "x"})
     assert roles["variables"]["x"]["verdict"] == "not identified"
 
 
-@pytest.mark.slow
-def test_identify_roles_on_a_variable_planted_in_two_slots():
-    panel, std, stds, truth = world(11, x_in_phi=0.5, x_in_c=1.0)
+def two_slot_roles(seed, x_in_phi, x_in_c):
+    panel, std, stds, truth = world(seed, x_in_phi=x_in_phi, x_in_c=x_in_c)
     std = {**std, "x_phi": truth["x_std"], "x_c": truth["x_edge"]}
     slots = {**SLOTS, "x_phi": "phi", "x_c": "c"}
     cs = make_contenders({k: std[k] for k in PHI_NAMES + C_NAMES + ("x_phi", "x_c")}, slots, stds)
     fit = fit_rung1(panel, cs, l1_phi=L1, l1_c=L1, n_bags=50, block_len=8,
-                    rng=np.random.default_rng(11))
-    roles = identify_roles([fit], 0.8, variables={"x_phi": "x", "x_c": "x"})
-    print("two slots:", roles["variables"]["x"],
-          {k: (ev.inclusion, round(ev.effect, 3)) for k, ev in fit.contenders.items()})
-    assert roles["variables"]["x"]["verdict"] == "not identified"
+                    rng=np.random.default_rng(seed))
+    roles = identify_roles([fit], 0.8, winner_share=0.8,
+                           variables={"x_phi": "x", "x_c": "x"})
+    return roles["variables"]["x"], fit.contenders
+
+
+@pytest.mark.slow
+def test_identify_roles_on_a_variable_planted_in_two_slots():
+    # In a balanced world the verdict is a property of the bags, not of the world, so it is not
+    # pinned to one seed. What must hold: a verdict over two included slots follows the
+    # stability rule, and a clearly dominant planted slot is never lost to the weaker one.
+    seeds = (11, 12, 13, 14)
+    both = unresolved = 0
+    for seed in seeds:
+        var, _ = two_slot_roles(seed, 0.5, 1.0)
+        print("balanced", seed, var["slots_included"], var["verdict"], var["role"],
+              var["winner_share"], var["era_winners"])
+        assert var["slots_included"] in (["c"], ["phi"], ["c", "phi"])
+        if var["slots_included"] == ["c", "phi"]:
+            both += 1
+            stable = (var["winner_share"] >= 0.8
+                      and len(set(var["era_winners"])) == 1)
+            assert (var["verdict"] == "identified") == stable
+            unresolved += var["verdict"] == "not identified"
+        else:
+            assert var["verdict"] == "identified" and var["slots_included"] == [var["role"]]
+    print(f"balanced world: both slots included in {both}/{len(seeds)} seeds, "
+          f"not identified in {unresolved}/{both}")
+    assert both >= 1
+    for (x_in_phi, x_in_c), weaker in (((1.0, 0.25), "c"), ((0.1, 1.0), "phi")):
+        for seed in seeds:
+            var, _ = two_slot_roles(seed, x_in_phi, x_in_c)
+            print("dominant", x_in_phi, x_in_c, seed, var["verdict"], var["role"])
+            assert var["role"] != weaker
 

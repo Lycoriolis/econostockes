@@ -56,7 +56,10 @@ class FitStandardization:
 
 @dataclass(frozen=True, eq=False)
 class ContenderSet(Mapping):
-    """Standardised contenders by name (`cs[name]`), plus `raw`, `slots` and `first_valid`."""
+    """Standardised contenders by name (`cs[name]`), plus `raw`, `slots` and `first_valid`.
+
+    `weights` is the (8, 8) w_ij the edge contenders carry (None: 1 off the diagonal).
+    """
 
     quarters: list[str]
     standardized: dict[str, np.ndarray]
@@ -64,6 +67,7 @@ class ContenderSet(Mapping):
     slots: dict[str, str]
     first_valid: dict[str, str]
     stats: FitStandardization
+    weights: np.ndarray | None = None
 
     def __getitem__(self, name: str) -> np.ndarray:
         return self.standardized[name]
@@ -171,4 +175,5 @@ def build_contender_tensors(panel: DiscoveryPanel, fit_stats: FitStandardization
         else:
             standardized[name] = x / fit_stats.stds[name]
     return ContenderSet(quarters=list(panel.quarters), standardized=standardized, raw=raw,
-                        slots=dict(CONTENDER_SLOTS), first_valid=first_valid, stats=fit_stats)
+                        slots=dict(CONTENDER_SLOTS), first_valid=first_valid, stats=fit_stats,
+                        weights=w)
