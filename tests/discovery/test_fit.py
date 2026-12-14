@@ -14,6 +14,7 @@ import json
 import fluidnet
 import numpy as np
 import pytest
+from econostockes.discovery import fit_core, fit_roles, fit_rungs
 from econostockes.discovery import fit as fit_module
 from econostockes.discovery.contenders import ContenderSet, FitStandardization
 from econostockes.discovery.fit import (
@@ -208,7 +209,7 @@ def test_penalised_qp_matches_an_independent_bound_constrained_solve():
         bounds = [(0, None)] * k + [(0, 0) if nn else (0, None) for nn in nonneg]
         ref = optimize.minimize(split, np.zeros(2 * k), jac=True, method="L-BFGS-B",
                                 bounds=bounds, options={"ftol": 1e-15, "gtol": 1e-12})
-        x = fit_module._qp(H, g, lam, nonneg, np.zeros(k))
+        x = fit_core.penalised_qp(H, g, lam, nonneg, np.zeros(k))
         assert (x[nonneg] >= 0).all()
         assert objective(x) <= ref.fun + 1e-9, case
         assert objective(x) >= ref.fun - 1e-6, case
@@ -304,7 +305,7 @@ def test_fits_refuse_a_panel_with_holdout_quarters():
 
 
 def test_fit_module_loads_no_data():
-    source = inspect.getsource(fit_module)
+    source = "".join(inspect.getsource(m) for m in (fit_module, fit_core, fit_rungs, fit_roles))
     for loader in ("load_discovery_panel", "load_z1", "load_fred", "z1io", "allow_holdout"):
         assert loader not in source
 
