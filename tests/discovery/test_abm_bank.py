@@ -212,3 +212,10 @@ def test_quick_end_to_end_writes_a_valid_npz_and_meta(tmp_path):
     assert set(meta["declarations"]["dials"]) == set(ab.DIAL_NAMES)
     held = {tuple(map(tuple, k)) for k in data["keys_heldout"]}
     assert not held & {tuple(map(tuple, k)) for k in data["keys"]}
+
+
+def test_burn_in_is_the_r45_declaration_and_the_change_is_disclosed():
+    assert ab.BURN_IN_MONTHS == 360 and ab.BURN_IN_MONTHS_V1 == 120
+    assert any("R45" in c and "120 -> 360" in c for c in ab.POST_HOC_CHANGES)
+    assert ab.declarations()["post_hoc_changes"] == list(ab.POST_HOC_CHANGES)
+    assert ab.SETTLE_SDS == 3.0 and ab.SETTLE_LAST_YEARS == 2

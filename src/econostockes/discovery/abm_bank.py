@@ -89,10 +89,12 @@ TOP_BAND_THRESHOLD = 500       # policy_search.py TOP_BAND_THRESHOLD (progressiv
 
 # --- length ---------------------------------------------------------------------------------------
 MONTHS_PER_QUARTER = 3
-# Ten years: twice the project's standard five-year burn-in (closed_economy.py, regimes.py,
-# policy_search.py BURN_IN_YEARS = 5). The pilot checks it against `settled` below; if the check
-# fails the bank is not built (stop and report), the burn-in is not changed after the fact.
-BURN_IN_MONTHS = 120
+# Thirty years (ruling R45, owner decision 2026-12-15 "30-year burn-in"; POST HOC, see
+# POST_HOC_CHANGES). The first declaration was 120 months (twice the project's standard five-year
+# burn-in); its pilot (commit 96fd511) failed the settling check below on 2 of 8 rows. The pilot
+# checks this burn-in with the same, unchanged rule; if it fails again the bank is not built.
+BURN_IN_MONTHS = 360
+BURN_IN_MONTHS_V1 = 120        # the first declaration, kept for the record
 N_QUARTERS = 246               # 1953Q3-2014Q4, by position only
 FIRST_QUARTER, LAST_QUARTER = "1953Q3", "2014Q4"
 
@@ -130,6 +132,15 @@ SETTLE_LAST_YEARS = 2
 SETTLE_ABS_TOL = 1e-9
 AGGREGATES = ("spending_over_money", "unemployed_share", "treasury_share", "firm_cash_share",
               "node_holdings_sd")
+
+# --- changes made after a result was seen ------------------------------------------------------
+POST_HOC_CHANGES = (
+    "R45 (owner decision 2026-12-15, '30-year burn-in'): BURN_IN_MONTHS 120 -> 360, decided "
+    "after the 120-month pilot (results/discovery/abm_bank_pilot.json at commit 96fd511) failed "
+    "the declared settling check on 2 of 8 rows (row 1 spending/money 3.26 kept sd, row 6 "
+    "firm-cash share 3.11 kept sd; slow drift in high co-op rows). The settling check (rule, "
+    "SETTLE_SDS 3, aggregates) is unchanged; the burn-in was not seen to pass before it was set.",
+)
 
 # --- quick (tests): tiny and short ------------------------------------------------------------
 QUICK = dict(n_rows=2, n_heldout=2, n_agents=400, burn_in_months=12, n_quarters=24)
@@ -420,7 +431,7 @@ def run_pilot(*, workers: int = PILOT_WORKERS, pool: Callable | None = None) -> 
             "wall_seconds": wall, "wall_seconds_per_run": per_run,
             "mean_run_seconds": float(np.mean([r["seconds"] for r in runs])),
             "size_rule": bank_size_rule(per_run),
-            "burn_in_months": BURN_IN_MONTHS,
+            "burn_in_months": BURN_IN_MONTHS, "post_hoc_changes": list(POST_HOC_CHANGES),
             "settling_rule": {"sds": SETTLE_SDS, "last_burn_in_years": SETTLE_LAST_YEARS,
                               "abs_tol": SETTLE_ABS_TOL, "aggregates": list(AGGREGATES)},
             "burn_in_settled": passed, "rows": rows}
@@ -455,6 +466,8 @@ def declarations() -> dict:
                    "ending with the quarter; J_slack,q = treasury change / Y_q; sum_k J_k + "
                    "J_slack = 0 (ruling R44; firm cash booked at the head's node)",
         "months_per_quarter": MONTHS_PER_QUARTER,
+        "burn_in_months_v1": BURN_IN_MONTHS_V1,
+        "post_hoc_changes": list(POST_HOC_CHANGES),
     }
 
 
