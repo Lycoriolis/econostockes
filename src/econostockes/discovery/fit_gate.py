@@ -235,7 +235,8 @@ def rung3_bag(ctx: GateContext, b: int) -> dict:
     panel, cs = _bag_panel(ctx, fd.SEEDS["rung3_bags"], b, block_names("rung3", ctx))
     fit = fit_rung3(panel, cs, alpha=ctx.cfg["rung3_alpha"], phi_names=list(ctx.support_phi),
                     c_names=list(ctx.support_c), tau_max=ctx.cfg["tau_max"])
-    return {"b": b, "selected": bool(fit.inertia_identified), "tau": fit.tau_encompassing}
+    return {"b": b, "selected": bool(fit.inertia_identified), "tau": fit.tau,
+            "tau_encompassing": fit.tau_encompassing}
 
 
 def rung4_bag(ctx: GateContext, b: int) -> dict:
@@ -483,26 +484,129 @@ def inclusion_test(inclusion: float | None, threshold: float, role: str | None) 
             "role": role}
 
 
-def forecast_test(scores: dict, model: str) -> dict:
-    """Test 3: J CRPS and J RMSE below the VARX's and the random walk's at every horizon."""
+def forecast_test(scores: dict, model: str, baselines: dict | None = None) -> dict:
+    """Test 3: J CRPS and J RMSE below every baseline's at every horizon (the strict rule).
+
+    baselines: label -> forecast model name (default: the frozen CV-best VARX and the random
+    walk). Margins (baseline minus model) and Diebold-Mariano p-values are reported beside.
+    """
+    baselines = baselines or {b: b for b in fd.BASELINES}
     if model not in scores["crps"]["J"]:
         return {"passed": None, "model": model, "reason": "model not forecast"}
-    out = {"model": model, "against": {}}
-    for base in fd.BASELINES:
+    out = {"model": model, "baselines": dict(baselines), "against": {}}
+    crps, rmse = scores["crps"]["J"], scores["rmse"]["J"]
+    for label, base in baselines.items():
         per_h = {}
         for h in scores["horizons"]:
             h = str(h)
+            dm = scores["dm"].get(model, {}).get(base, {}).get(h, {})
             per_h[h] = {
-                "crps": scores["crps"]["J"][model][h], "crps_base": scores["crps"]["J"][base][h],
-                "rmse": scores["rmse"]["J"][model][h], "rmse_base": scores["rmse"]["J"][base][h],
-                "crps_skill": 1 - scores["crps"]["J"][model][h] / scores["crps"]["J"][base][h],
-                "dm_crps": scores["dm"][model][base][h]["crps"],
-                "dm_se": scores["dm"][model][base][h]["se"]}
+                "crps": crps[model][h], "crps_base": crps[base][h],
+                "rmse": rmse[model][h], "rmse_base": rmse[base][h],
+                "crps_margin": crps[base][h] - crps[model][h],
+                "rmse_margin": rmse[base][h] - rmse[model][h],
+                "crps_skill": 1 - crps[model][h] / crps[base][h],
+                "rmse_skill": 1 - rmse[model][h] / rmse[base][h],
+                "dm_crps": dm.get("crps"), "dm_se": dm.get("se")}
         lower = all(v["crps"] < v["crps_base"] and v["rmse"] < v["rmse_base"]
                     for v in per_h.values())
-        out["against"][base] = {"passed": bool(lower), "by_h": per_h}
+        out["against"][label] = {"model": base, "passed": bool(lower), "by_h": per_h}
     out["passed"] = all(v["passed"] for v in out["against"].values())
     return out
+
+
+# --- fix round 1 (fit_design.FIX_ROUND_1) -------------------------------------------------------
+
+def mean_param_count(fit) -> int:
+    """k_fluid: estimated mean parameters of a fitted ladder model (fit_design.FIX_ROUND_1, 5)."""
+    k = (N - 1) + int(np.count_nonzero(fit.beta)) + 1 + int(np.count_nonzero(fit.theta))
+    k += (N - 1) if fit.circulation_inflow is not None else 0
+    k += 2 if fit.mem_gain is not None else 0
+    k += 1 if fit.spec.inertia else 0
+    k += {"linear": 0, "forchheimer": 1, "carreau": 2}[fit.spec.drag]
+    return k + 1 + len(fit.slack["a"])
+
+
+def match_varx(k_fluid: int, candidates: list[dict]) -> dict:
+    """The grid VARX whose mean-parameter count is closest to k_fluid (R42).
+
+    candidates: [{"lags", "ebic_gamma", "n_params", "order"}] in grid order. Ties: fewer
+    parameters, then shorter maximum lag, then grid order.
+    """
+    return min(candidates, key=lambda c: (abs(c["n_params"] - k_fluid), c["n_params"],
+                                          max(c["lags"]), c["order"]))
+
+
+def varx_name(lags, gamma) -> str:
+    return "varx_lags" + "-".join(str(int(p)) for p in lags) + f"_g{float(gamma):g}"
+
+
+def circulation_identifiability(support_c, gains) -> dict:
+    """Structural and numerical collinearity of a constant circulation with the intercepts."""
+    gains = [abs(float(g)) for g in gains if g is not None]
+    structural = len(support_c) == 0
+    numerical = bool(gains) and max(gains) < fd.UNIDENTIFIABLE_GAIN
+    return {"identifiable": not (structural and numerical),
+            "time_varying_conductance_in_support": not structural,
+            "max_abs_gain": max(gains) if gains else None,
+            "threshold": fd.UNIDENTIFIABLE_GAIN,
+            "reason": None if not (structural and numerical) else fd.CIRCULATION_COLLINEAR}
+
+
+def _tests_text(ks) -> str:
+    ks = [k[-1] for k in ks]
+    return ("test " if len(ks) == 1 else "tests ") + ", ".join(ks)
+
+
+def verdict_r41(tests: dict, power: dict, *, era_key: str = "gate",
+                not_identified: str | None = None) -> dict:
+    """The fix-round-1 verdict (fit_design.FIX_ROUND_1, 1): power belongs to the failing test.
+
+    tests: {"test1".."test4": {"passed": bool | None, "uninformative": bool, ...}}; test 4 is
+    read with `era_key`. power: the term's Stage 0 power, which is test 1's (tests 2-4 have
+    none). Returns the verdict text and its parts.
+    """
+    state = {k: tests[k].get("passed") for k in ("test1", "test2", "test3")}
+    state["test4"] = tests["test4"].get(era_key)
+    uninformative = [k for k in state if tests[k].get("uninformative")]
+    for k in uninformative:
+        state[k] = None
+    passed = [k for k, v in state.items() if v is True]
+    failed = [k for k, v in state.items() if v is False]
+    unrun = [k for k, v in state.items() if v is None and k not in uninformative]
+    p = power.get("power")
+    parts = {"passed": passed, "failed": failed, "not_run": unrun, "uninformative": uninformative,
+             "power_by_test": {"test1": p, "test2": None, "test3": None, "test4": None}}
+    tail = []
+    if passed and failed:
+        tail.append("passes " + _tests_text(passed))
+    if uninformative:
+        tail.append(_tests_text(uninformative) + " uninformative (zero power by construction)")
+    tail = ("; " + "; ".join(tail)) if tail else ""
+    if not_identified:
+        return {"label": "not identified", "verdict": f"not identified ({not_identified})",
+                **parts}
+    if tests["test1"].get("role") == "not identified":
+        return {"label": "not identified", "verdict": "not identified (role-swapping)", **parts}
+    if len(passed) == 4:
+        return {"label": "present", "verdict": "present", **parts}
+    unmeasured = [k for k in failed if k != "test1" or p is None]
+    if "test1" in failed and p is not None and p >= fd.POWER_TARGET:
+        rest = (f"; also fails {_tests_text(unmeasured)} (power unmeasured)"
+                if unmeasured else "")
+        return {"label": "absent",
+                "verdict": f"absent (tested: test 1 failed; {power_text(power)}{rest}{tail})",
+                **parts}
+    if "test1" in failed and p is not None:
+        rest = (f"; {_tests_text(unmeasured)} failed, power unmeasured" if unmeasured else "")
+        return {"label": "not testable",
+                "verdict": f"not testable (test 1 failed; Stage 0 power {p:.3g} < "
+                           f"{fd.POWER_TARGET} at {power['setting']}{rest}{tail})", **parts}
+    if failed:
+        return {"label": "fails gate",
+                "verdict": f"fails gate: {_tests_text(failed)} (power unmeasured){tail}", **parts}
+    why = "; ".join(f"{k}: {tests[k].get('reason', 'not run')}" for k in unrun)
+    return {"label": "not testable", "verdict": f"not testable ({why}{tail})", **parts}
 
 
 def quarters_in_window(values) -> bool:

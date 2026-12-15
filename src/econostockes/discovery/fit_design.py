@@ -167,3 +167,73 @@ SEEDS = dict(rung1=81000, temperature=81100, rung2=81200, circulation_bags=81300
 # Quick mode (tests only): tiny counts; never writes results/discovery.
 QUICK = dict(n_bags=2, n_surrogates=3, n_origins=2, n_paths=12, rung4_surrogates=1,
              rung4_bags=1, rung4_eras=False, rung4_forecast=False)
+
+
+# --- Fix round 1 (post hoc; owner decisions and rulings R41, R42 of 2026-12-15) -----------------
+
+FIX_ROUND_1 = """Fix round 1: declared and committed BEFORE test 3 is rerun. Everything above stays as
+the record of what the first run (6715b78, fit_roles.json at 3fb9561) pre-registered. The
+changes below were decided AFTER that run's results were seen (post hoc) and are disclosed as
+such in fit_roles.json ("revision").
+
+1. Verdict vocabulary (R41; spec section 3 anti-goal: never "absent" without power for the test
+   that rejects). Stage 0 measured the power of test 1 only (selection / detection rates,
+   `stage0_power`); tests 2, 3 and 4 have no measured power. A term is
+   - "present" when all four tests pass;
+   - "not identified (...)" when test 1 fails by role-swapping, or when the term is not
+     identifiable on the support (item 3);
+   - "absent (tested: test 1 failed; Stage 0 power P at S)" when test 1 failed and its Stage 0
+     power is measured and >= 0.8 (the failing test's own power);
+   - "not testable (test 1 failed; Stage 0 power P < 0.8 at S ...)" when test 1 failed with a
+     measured power below 0.8 and no failing test has power >= 0.8;
+   - "fails gate: test k[, j] (power unmeasured); passes tests ..." when every failing test has
+     unmeasured power (the tests passed are shown beside it);
+   - "not testable (...)" when no test failed but one could not be run or is uninformative.
+   Tests that are uninformative or not runnable never feed a verdict.
+2. Temperature test 2 (review I4): the variance share among selected temperature contenders is
+   bounded at 1 and ties at the bound on data and surrogates, so it cannot pass: recorded as
+   "uninformative (zero power by construction)", passed null; the surrogate values are kept.
+3. Circulation (review I3): with no time-varying conductance in the rung-2 support the
+   conductance is constant, and a constant 1-perp circulation inflow lies in the span of the
+   sector intercepts alpha (L_w has rank 7 on 1-perp). Detected structurally (no conductance
+   contender in the support) and confirmed numerically (every held-out, fold and bag gain below
+   1e-10 in absolute value). Then tests 1, 2 and 4 are null ("not identifiable: constant
+   circulation inflow collinear with the sector intercepts under time-invariant conductance")
+   and the verdict is "not identified (collinear with the sector intercepts on this support)",
+   flagged like the degenerate Dirichlet null.
+4. One inertia reading (review M1): tau is the inertia model's tau (white errors, `Rung3Fit.tau`)
+   throughout: full sample, per-era fits (test 4) and the bag tau quantiles (rung-3 bags are
+   recomputed with the same seeds to record it; their inertia_identified decisions, test 1, are
+   unchanged). The detector's decision stays inertia_identified (common-factor test at the
+   frozen alpha with tau_encompassing > 0), the decision Stage 0's detection power refers to;
+   tau_encompassing is reported beside it as part of that detector.
+5. Matched-complexity VARX for test 3 (R42; owner decision "Matched size"). For each fluid
+   model under test, k_fluid = its number of estimated mean parameters on the full fit window:
+   sector intercepts alpha (7), non-zero potential slopes (kappa included), theta0, non-zero
+   conductance slopes, the higher-rung parameters (circulation 7, memory gain and memory tau 2,
+   inertia tau 1, Forchheimer beta 1, Carreau ratio and scale 2) and the slack AR mean
+   (intercept and p coefficients); noise parameters (residual covariance, T0, gamma) are not
+   mean parameters. Among the frozen Stage 0 VARX grid settings (cv.varx lag_sets x gammas),
+   each fitted on the fit window, the matched VARX is the one whose non-zero mean-parameter
+   count (`VARXFit.n_params`: intercepts and non-zero slopes) is closest to k_fluid; ties:
+   fewer parameters, then shorter maximum lag, then the grid order (lag sets, then gammas, as
+   listed in the config). Test 3 is then the strict rule unchanged (owner: "Keep the strict
+   rule"): J CRPS and J RMSE below the matched VARX's and the random walk's at every h. The
+   CV-best frozen VARX result is reported beside as "test3_varx_cvbest" (the first run's test 3,
+   recomputed), disclosed as post hoc. Margins and Diebold-Mariano p-values (CRPS and squared
+   error) are reported beside every comparison.
+6. Rerun scope: Stages 1+2 are recomputed (deterministic; checked equal to the first run),
+   then only the 39 forecast origins (every fluid model, the random walk, the CV-best VARX and
+   every matched VARX setting; seeds per model name, so the first run's fluid losses are
+   reproduced and checked) and the rung-3 bags (item 4). Surrogate, era and other bag results
+   are taken from the first run's fit_roles.json unchanged.
+"""
+
+FIRST_RUN = {"git_sha": "6715b783e7dfc5bdae2f2f64073d3ece284781d3", "commit": "3fb9561",
+             "path": "results/discovery/fit_roles.json"}
+UNIDENTIFIABLE_GAIN = 1e-10
+CIRCULATION_COLLINEAR = ("not identifiable: constant circulation inflow collinear with the "
+                         "sector intercepts under time-invariant conductance")
+T_TEST2_UNINFORMATIVE = ("uninformative (zero power by construction): the variance share among "
+                         "selected temperature contenders is bounded at 1 and ties at the bound "
+                         "on data and surrogates")

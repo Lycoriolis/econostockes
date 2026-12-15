@@ -261,14 +261,21 @@ def test_a_quick_run_writes_the_full_schema_with_no_nan_and_no_holdout(tmp_path)
                                               "forchheimer", "carreau"))
     for name, term in written["terms"].items():
         v = term["verdict"]
-        assert v == "present" or v == "not identified" or v.startswith(("absent (tested:",
-                                                                         "not testable ("))
-        p = term["stage0_power"]["power"]
+        assert v == "present" or v.startswith(("not identified", "absent (tested: test 1",
+                                               "not testable (", "fails gate: ")), (name, v)
         if v.startswith("absent"):
+            p = term["stage0_power"]["power"]
+            assert term["tests"]["test1"]["passed"] is False, name
             assert p is not None and p >= fd.POWER_TARGET, name
         for test in term["tests"].values():
             if test.get("passed") is None:
                 assert test.get("reason") or test.get("gate") is not None, name
+        if term["tests"]["test3"].get("passed") is not None:
+            assert "varx_matched" in term["tests"]["test3"]["against"]
+            assert "test3_varx_cvbest" in term and "k_fluid" in term["tests"]["test3"]
+    for k in fd.T_NAMES:
+        assert written["terms"][k]["tests"]["test2"]["uninformative"] is True
+    assert written["matched_varx"]["by_model"]["rung1"]["k_fluid"] >= N - 1
     for spec in ("M1", "M2"):
         assert written["checkpoint"][spec]["parameters"]["sample"] == ["1953Q3", "2014Q4"]
     assert written["caveats"].keys() >= {"circulation", "inertia", "inv_spread", "exog_p"}
@@ -297,3 +304,136 @@ def test_a_ladder_forecast_uses_no_contender_row_after_the_origin_plus_one(real)
                                  seed=1, exog_model=s["exog_model"])
         paths.append(out["m"])
     assert np.array_equal(paths[0], paths[1])
+
+
+
+# --- fix round 1: the R41 verdicts, the matched VARX, collinearity --------------------------------
+
+def test_a_failure_of_a_test_without_measured_power_is_never_absent():
+    v = gate.verdict_r41(four_tests(t3=False), POWERED)
+    assert v["label"] == "fails gate"
+    assert v["verdict"] == "fails gate: test 3 (power unmeasured); passes tests 1, 2, 4"
+    v = gate.verdict_r41(four_tests(t2=False, t3=False, t4=False), POWERED)
+    assert v["verdict"] == "fails gate: tests 2, 3, 4 (power unmeasured); passes test 1"
+
+
+def test_absent_needs_the_failing_test_one_with_power_at_least_the_target():
+    v = gate.verdict_r41(four_tests(t1=False, t3=False), POWERED)
+    assert v["label"] == "absent" and v["verdict"].startswith("absent (tested: test 1 failed;")
+    assert "test 3 (power unmeasured)" in v["verdict"]
+    v = gate.verdict_r41(four_tests(t1=False), UNDERPOWERED)
+    assert v["label"] == "not testable" and "0.75 < 0.8" in v["verdict"]
+    v = gate.verdict_r41(four_tests(t1=False), UNMEASURED)
+    assert v["label"] == "fails gate" and v["verdict"].startswith("fails gate: test 1")
+
+
+def test_an_uninformative_test_never_feeds_a_verdict():
+    tests = four_tests(t2=False)
+    tests["test2"]["uninformative"] = True
+    v = gate.verdict_r41(tests, POWERED)
+    assert v["label"] == "not testable" and "test 2 uninformative" in v["verdict"]
+    tests["test3"]["passed"] = False
+    v = gate.verdict_r41(tests, POWERED)
+    assert v["verdict"] == ("fails gate: test 3 (power unmeasured); passes tests 1, 4; test 2 "
+                            "uninformative (zero power by construction)")
+
+
+def test_role_swapping_and_non_identifiability_give_not_identified_under_the_new_rule():
+    v = gate.verdict_r41(four_tests(t1=False, role="not identified"), POWERED)
+    assert v["verdict"] == "not identified (role-swapping)"
+    v = gate.verdict_r41(four_tests(t1=None, t2=None, t4=None), POWERED, not_identified="why")
+    assert v["verdict"] == "not identified (why)"
+    assert gate.verdict_r41(four_tests(), UNMEASURED)["label"] == "present"
+
+
+def test_the_matched_varx_is_the_closest_count_then_fewer_parameters_then_shorter_lag():
+    cands = [{"lags": [1, 2, 4], "n_params": 31, "order": 0},
+             {"lags": [1], "n_params": 13, "order": 1},
+             {"lags": [1, 2], "n_params": 9, "order": 2},
+             {"lags": [1, 2], "n_params": 11, "order": 3},
+             {"lags": [1], "n_params": 11, "order": 4}]
+    assert gate.match_varx(12, cands)["order"] == 4      # 11 and 13 tie: fewer; then lag 1
+    assert gate.match_varx(30, cands)["order"] == 0
+    assert gate.match_varx(9, cands)["order"] == 2
+    assert gate.varx_name([1, 2, 4], 1.0) == "varx_lags1-2-4_g1"
+
+
+def test_k_fluid_counts_mean_parameters_only():
+    from types import SimpleNamespace
+
+    spec = SimpleNamespace(inertia=True, drag="carreau")
+    fit = SimpleNamespace(beta=np.array([0.5, 0.0]), theta=np.array([0.0, 2.0]), spec=spec,
+                          circulation_inflow=np.zeros(N), mem_gain=0.1, slack={"a": [0.3]},
+                          T0=1.0, gamma=np.array([1.0, 1.0]))
+    # alpha 7 + beta 1 + theta0 1 + theta 1 + circulation 7 + memory 2 + tau 1 + Carreau 2
+    # + slack intercept and AR(1) 2; T0 and gamma are noise parameters
+    assert gate.mean_param_count(fit) == 7 + 1 + 1 + 1 + 7 + 2 + 1 + 2 + 2
+
+
+def test_circulation_is_flagged_only_when_structurally_and_numerically_collinear():
+    out = gate.circulation_identifiability((), [1e-15, -3e-16, None])
+    assert not out["identifiable"] and out["reason"] == fd.CIRCULATION_COLLINEAR
+    assert gate.circulation_identifiability(("pair_mass",), [1e-15])["identifiable"]
+    assert gate.circulation_identifiability((), [1e-15, 0.02])["identifiable"]
+
+
+def test_the_revision_refuses_a_file_that_is_not_the_first_full_run(tmp_path):
+    from econostockes.discovery.fit_revise import load_first_run
+
+    good = {"git_sha": fd.FIRST_RUN["git_sha"], "git_dirty": False, "mode": "full",
+            "frozen_config": {"checksum": fd.FROZEN_CHECKSUM}}
+    path = tmp_path / "f.json"
+    path.write_text(json.dumps(good))
+    assert load_first_run(path) == good
+    for bad in ({**good, "git_dirty": True}, {**good, "mode": "quick"},
+                {**good, "revision": {"round": 1}}):
+        path.write_text(json.dumps(bad))
+        with pytest.raises(RuntimeError):
+            load_first_run(path)
+
+
+# --- the checkpoint through fluidnet (review M5) -------------------------------------------------
+
+@pytest.mark.skipif(not HAVE_DATA, reason="needs data/raw (Z.1 and FRED)")
+def test_the_checkpoint_rolls_one_quarter_through_fluidnet_as_fit_models_simulates_it(real):
+    import dataclasses
+
+    import fluidnet
+    from econostockes.discovery.fit_checkpoint import fluidnet_mapping
+    from econostockes.discovery.fit_models import ModelSpec, fit_ladder, simulate
+    from econostockes.discovery.forecast import ExogenousForecast, panel_until
+    from econostockes.discovery.run_fit import model_settings
+
+    panel, cs, s = real
+    origin = "2005Q4"
+    info = panel_until(panel, origin)
+    t1 = panel.quarters.index(origin) + 1
+    spec = ModelSpec("rt", ("net_fin_worth_gdp", "gross_saving_gdp"), ("pair_mass",),
+                     select=False, edge_noise=True)
+    fit = fit_ladder(info, gate.slice_contenders(cs, 0, len(info.quarters)), spec,
+                     model_settings(s))
+    assert fit.kappa and np.count_nonzero(fit.theta) and np.count_nonzero(fit.beta) == 2
+    # noise off: zero temperature and a slack AR without shocks
+    quiet = dataclasses.replace(fit, T0=0.0, gamma=np.zeros_like(fit.gamma),
+                                slack={**fit.slack, "model": {**fit.slack["model"],
+                                                              "cov": np.zeros((1, 1))}})
+    S, g = np.asarray(panel.S, float)[t1], float(panel.g[t1])
+    exog = ExogenousForecast(origin=origin, S=S[None, None], g=np.array([[g]]),
+                             spread=np.array([[float(panel.spread[t1])]]), p=1, model="ar")
+    J_fm = simulate(quiet, info, cs, exog, np.random.default_rng(0))[0, 0]
+    slack = fit.slack["c"] + fit.slack["a"][0] * float(info.J[-1, N])
+    assert abs(slack) > 0
+
+    m = fluidnet_mapping(fit.parameters(), cs.stats.stds, cs.stats.means)
+    w = np.asarray(fit.parameters()["weights"])
+    cond = m["conductance"]["theta0"] * w
+    for name, th in zip(m["conductance"]["names"], m["conductance"]["theta"]):
+        cond = cond + th * np.where(np.eye(N, dtype=bool), 0.0, cs.standardized[name][t1])
+    x_phi = np.stack([cs.standardized[k][t1] for k in m["x_phi"]["names"]], axis=-1)
+    rho0 = np.asarray(info.rho[-1], float)
+    stocks, inflows, _ = fluidnet.simulate_batch(
+        rho0, (S + slack / N)[None], np.array([g]), cond[None], np.asarray(m["alpha"]),
+        kappa=m["kappa"], x_phi=x_phi[None], beta=np.asarray(m["beta"]), tau=m["tau"],
+        substeps=4, seed=0)
+    assert np.allclose(inflows[0, 0] - slack / N, J_fm, rtol=1e-9, atol=1e-12)
+    assert np.allclose(stocks[0, 0], (1 - g) * rho0 - J_fm + S, rtol=1e-9, atol=1e-12)

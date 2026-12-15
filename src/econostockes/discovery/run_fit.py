@@ -21,6 +21,7 @@ from econostockes.discovery.contenders import build_contender_tensors
 from econostockes.discovery.fit import fit_rung1, fit_rung2, fit_rung3, fit_rung4, fit_temperature
 from econostockes.discovery.fit import identify_roles
 from econostockes.discovery.fit_core import assemble
+from econostockes.discovery.fit_checkpoint import checkpoint
 from econostockes.discovery.fit_models import (
     N,
     P_PERP,
@@ -171,6 +172,24 @@ CAVEATS = {
     "exog_p": "The frozen exogenous order p = 1 is fragile to the sample start (Stage 0 "
               "round 3); it sets the shared S, g, spread forecasts of test 3 and every AR "
               "forecast of contenders.",
+    "power_is_test1": "Stage 0 measured the power of test 1 only (selection / detection); "
+                      "tests 2, 3 and 4 have no measured power, so their failures give "
+                      "'fails gate', never 'absent' (R41).",
+    "inertia_statistic": "The inertia test-2 statistic (common-factor LR) is not monotone in "
+                         "Darcy-driven inertia: it rises when the support is phase-randomised "
+                         "(review M2).",
+    "sign_constrained_eras": "The sign-constrained era reading (theta, gamma, tau, Forchheimer "
+                             "beta > 0, Carreau ratio > 1) has little power at a boundary: a "
+                             "non-linear fit that lowers the SSE at all shows a positive value, "
+                             "so Carreau's era pass is weak evidence (review M3).",
+    "rung1_power": "Rung 1's Stage 0 power is the largest planted selection rate, inv_spread's "
+                   "1.0, the contender with no null of its own time profile (review M4).",
+    "dynamic_bags": "Bags of rungs 3 and 4 treat block joins as consecutive quarters (about 12 "
+                    "spurious jumps per bag), biasing tau (review M7).",
+    "test3_baseline": "Test 3 uses the matched-complexity VARX (R42, owner decision 'Matched "
+                      "size', made after the first run's result: post hoc); the frozen "
+                      "CV-best VARX, tuned on the same 39 origins, is kept beside as "
+                      "test3_varx_cvbest.",
 }
 
 
@@ -238,6 +257,8 @@ def build_forecasters(ctx) -> dict:
     fc = ctx.forecast
     out = {"varx": varx_forecaster(lags=tuple(fc["varx_lags"]), ebic_gamma=fc["ebic_gamma"]),
            "rw": random_walk_forecaster}
+    for name, (lags, gamma) in fc.get("matched_varx", {}).items():
+        out[name] = varx_forecaster(lags=tuple(lags), ebic_gamma=gamma)
     for name, spec in fc["specs"].items():
         out[name] = ladder_forecaster(spec, fc["settings"], ctx.contenders)
     return out
@@ -342,7 +363,8 @@ def _tasks(ctx, p: dict, s: dict) -> list:
     return tasks
 
 
-def forecast_scores(origin_results: list, models: list, horizons: list) -> dict:
+def forecast_scores(origin_results: list, models: list, horizons: list,
+                    baselines=fd.BASELINES) -> dict:
     """RMSE / CRPS per target, model and h over the origins, and DM tests against baselines."""
     by_origin = sorted(origin_results, key=lambda r: r["origin"])
     targets = ("J", "rho", "J_perp")
@@ -354,7 +376,7 @@ def forecast_scores(origin_results: list, models: list, horizons: list) -> dict:
     dm = {}
     for m in models:
         dm[m] = {}
-        for base in fd.BASELINES:
+        for base in baselines:
             if m == base:
                 continue
             dm[m][base] = {}
@@ -585,13 +607,132 @@ def slot_summary(terms: dict) -> dict:
     slots = {"phi": fd.PHI_NAMES, "c": fd.C_NAMES, "T": fd.T_NAMES}
     out = {}
     for slot, names in slots.items():
-        groups = {"present": [], "absent": [], "not identified": [], "not testable": []}
+        groups = {"present": [], "absent": [], "fails gate": [], "not identified": [],
+                  "not testable": []}
         for k in names:
-            v = terms[k]["verdict"]
-            groups[next(g for g in groups if v.startswith(g))].append(k)
+            groups[terms[k].get("label") or next(g for g in groups
+                                                  if terms[k]["verdict"].startswith(g))].append(k)
         verdict = ("filled" if groups["present"] else "not identified"
                    if groups["not identified"] else "empty")
         out[slot] = {"verdict": verdict, **groups}
+    return out
+
+
+# --- fix round 1: matched VARX and the R41 verdicts (fit_design.FIX_ROUND_1) --------------------
+
+def matched_varx(panel, cs, specs: dict, cfg: dict, settings: Settings) -> dict:
+    """k_fluid of every fluid model under test and its matched grid VARX (R42)."""
+    grid = cfg["cv"]["varx"]
+    candidates = []
+    for lags in grid["lag_sets"]:
+        for gamma in grid["gammas"]:
+            fit = fit_varx(panel, lags=tuple(lags), ebic_gamma=gamma)
+            candidates.append({"name": gate.varx_name(lags, gamma), "lags": list(lags),
+                               "ebic_gamma": float(gamma), "n_params": float(fit.n_params),
+                               "p": fit.p, "method": fit.method, "order": len(candidates)})
+    by_model = {}
+    for name in fd.FORECAST_MODELS:
+        if name not in specs:
+            continue
+        fit = fit_ladder(panel, cs, specs[name], settings)
+        k = gate.mean_param_count(fit)
+        best = gate.match_varx(k, candidates)
+        by_model[name] = {"k_fluid": k, "n_params_with_noise": fit.n_params,
+                          "phi_names": list(fit.phi_names), "c_names": list(fit.c_names),
+                          "varx": best["name"], "varx_lags": best["lags"],
+                          "varx_ebic_gamma": best["ebic_gamma"],
+                          "varx_n_params": best["n_params"]}
+    return {"rule": "fit_design.FIX_ROUND_1 item 5 (R42)", "sample": [panel.quarters[0],
+                                                                       panel.quarters[-1]],
+            "candidates": candidates, "by_model": by_model}
+
+
+def _tau_quantiles(bags, key="tau"):
+    vals = [b[key] for b in bags]
+    return [float(x) for x in np.quantile(vals, [0.05, 0.5, 0.95])] if vals else None
+
+
+def finalise_terms(terms: dict, scores: dict, matched: dict, support_c, rung3_bags: list,
+                   per_era: dict, power: dict, quick: bool) -> dict:
+    """Apply fit_design.FIX_ROUND_1 to the terms of `build_terms` (or of the first run)."""
+    out = {}
+    era3 = per_era.get("rung3", {})
+    for name, term in terms.items():
+        term = json.loads(json.dumps(term))           # a copy, JSON-shaped
+        tests = term["tests"]
+        original = {"verdict": term.pop("verdict"), "verdict_strict": term.pop("verdict_strict"),
+                    "rule": "fit_design as first committed (power of test 1 quoted for any "
+                            "failure; test 3 against the CV-best VARX)"}
+        model = tests["test3"].get("model")
+        if model is not None and model in matched["by_model"]:
+            m = matched["by_model"][model]
+            cvbest = gate.forecast_test(scores, model)
+            new3 = gate.forecast_test(scores, model, {"varx_matched": m["varx"], "rw": "rw"})
+            new3.update(k_fluid=m["k_fluid"], varx_n_params=m["varx_n_params"],
+                        varx_lags=m["varx_lags"], varx_ebic_gamma=m["varx_ebic_gamma"])
+            tests["test3"] = new3
+            term["test3_varx_cvbest"] = {
+                **cvbest, "note": "the first run's test 3 against the frozen CV-best VARX, "
+                                  "kept beside the matched one (owner decision after seeing "
+                                  "the result: post hoc)"}
+        elif model is not None:
+            tests["test3"] = {"passed": None, "model": model,
+                              "reason": "not run in quick mode" if quick else
+                              "no matched VARX for this model"}
+        not_identified = None
+        if term.get("slot") == "T":
+            tests["test2"] = {**tests["test2"], "passed": None, "uninformative": True,
+                              "reason": fd.T_TEST2_UNINFORMATIVE}
+        if name == "circulation":
+            ev = term["evidence"]
+            gains = [ev.get("heldout_gain")] + list(ev.get("fold_gains") or []) + \
+                list(ev.get("bag_gains") or [])
+            ident = gate.circulation_identifiability(support_c, gains)
+            term["identifiability"] = ident
+            if not ident["identifiable"]:
+                for k in ("test1", "test2", "test4"):
+                    tests[k] = {**tests[k], "passed": None, "gate": None, "strict": None,
+                                "reason": fd.CIRCULATION_COLLINEAR}
+                not_identified = "collinear with the sector intercepts on this support"
+        if name == "inertia":
+            ev = term["evidence"]
+            if rung3_bags:
+                ev["bag_tau_quantiles"] = _tau_quantiles(rung3_bags)
+                ev["bag_tau_encompassing_quantiles"] = _tau_quantiles(rung3_bags,
+                                                                      "tau_encompassing")
+            tau_min = power["inertia"].get("tau_min")
+            eras = [era3.get(e, era3.get(str(e))) for e in range(3)]
+            fam = tests["test2"].get("families", {})
+            term["tau_reading"] = (
+                "tau of the inertia model (white errors) throughout: full sample, eras (test 4) "
+                "and bags; the detector's decision is inertia_identified (common-factor test, "
+                "tau_encompassing > 0), the decision Stage 0's detection power refers to")
+            term["detector"] = {
+                "tau": ev["tau"], "tau_encompassing": ev["tau_encompassing"],
+                "tau_min": tau_min, "inertia_identified": ev["inertia_identified"],
+                "found_tau_at_least_tau_min": bool(tau_min is not None and ev["tau"] >= tau_min),
+                "common_factor_p": ev["common_factor_p"]}
+            term["fragility"] = {
+                "phase_surrogates_exceed_data": None if "phase" not in fam else {
+                    "data_common_factor_lr": fam["phase"]["observed"],
+                    "phase_q95": fam["phase"]["threshold"],
+                    "reading": "the common-factor LR rises when the support is phase-randomised: "
+                               "the rejection reflects J's own dynamics, not relaxation toward "
+                               "Darcy (review M2)"},
+                "bag_tau_median": None if not rung3_bags else _tau_quantiles(rung3_bags)[1],
+                "era_tau": [None if e is None else e.get("tau") for e in eras],
+                "era_tau_encompassing": [None if e is None else e.get("tau_encompassing")
+                                         for e in eras],
+                "era_inertia_identified": [None if e is None else e.get("inertia_identified")
+                                           for e in eras],
+                "bag_joins": "rung-3 bags treat block joins as consecutive quarters (about 12 "
+                             "spurious jumps per bag), which bias tau (review M7)"}
+        gate_v = gate.verdict_r41(tests, power[name], not_identified=not_identified)
+        strict_v = gate.verdict_r41(tests, power[name], era_key="strict",
+                                    not_identified=not_identified)
+        out[name] = {"verdict": gate_v["verdict"], "label": gate_v["label"],
+                     "verdict_strict": strict_v["verdict"], "verdict_parts": gate_v,
+                     "verdict_original_rule": original, **term}
     return out
 
 
@@ -647,82 +788,6 @@ def spectral_check(panel, flux, s: dict, n: int) -> dict:
                           "p_value": test.p_value, "beats": test.beats, "n": test.n}}
 
 
-# --- checkpoint ---------------------------------------------------------------------------------
-
-def fluidnet_mapping(params: dict, stds: dict, means: dict) -> dict:
-    """How the parameters enter fluidnet.simulate_batch (no array is stored: the inputs are the
-    contenders rebuilt with the frozen standardisation)."""
-    phi = [k for k in params["phi_names"] if k != "net_fin_worth_gdp"]
-    beta = [b for k, b in zip(params["phi_names"], params["beta"]) if k != "net_fin_worth_gdp"]
-    return {
-        "alpha": params["alpha"], "kappa": params["kappa"] or 0.0,
-        "x_phi": {"names": phi, "standardisation": "(x - mean) / sd, frozen",
-                  "means": {k: means[k] for k in phi}, "sds": {k: stds[k] for k in phi}},
-        "beta": beta,
-        "conductance": {"formula": "c_ij,t = theta0 w_ij + sum_m theta_m C_m,ij,t (C_m the "
-                                   "standardised edge contenders x / sd; diagonal 0)",
-                        "theta0": params["theta0"], "names": params["c_names"],
-                        "theta": params["theta"], "sds": {k: stds[k] for k in params["c_names"]}},
-        "tau": params["tau"],
-        "curl": None if params["circulation_inflow"] is None else
-        [[(ri - rj) / N for rj in params["circulation_inflow"]]
-         for ri in params["circulation_inflow"]],
-        "strain": None if params["mem_gain"] is None else
-        {"formula": "E_ij = x_j - x_i of the standardised strain contender",
-         "name": params["strain_name"], "mem_gain": params["mem_gain"],
-         "mem_tau": params["mem_tau"]},
-        "drag": params["drag"], "drag_beta": params["drag_beta"],
-        "carreau_ratio": params["carreau_ratio"], "carreau_scale": params["carreau_scale"],
-        "carreau_index": params["carreau_index"],
-        "temperature": params["temperature"],
-        "slack": {"formula": "every sector receives -J_9 / 8; J_9 an AR(p) (slack_ar)",
-                  **params["slack_ar"]},
-        "row_convention": "row t of every input is what the law uses in quarter t (contenders "
-                          "are already lagged; rho_{t-1} enters through kappa)"}
-
-
-def checkpoint(panel, cs, terms: dict, settings: Settings) -> dict:
-    present = lambda names: [k for k in names if terms[k]["verdict"] == "present"]
-    phi, c, heat = present(fd.PHI_NAMES), present(fd.C_NAMES), present(fd.T_NAMES)
-    order = ["forchheimer", "carreau", "inertia", "memory", "circulation"]
-    higher = [t for t in order if terms[t]["verdict"] == "present"]
-    gated = higher[0] if higher else ("rung1" if terms["rung1"]["verdict"] == "present"
-                                      else None)
-    kw = {}
-    if gated in ("forchheimer", "carreau"):
-        kw["drag"] = gated
-    elif gated == "inertia":
-        kw["inertia"] = True
-    elif gated in ("memory", "circulation"):
-        kw["memory"] = terms["memory"]["verdict"] == "present"
-        kw["circulation"] = terms["circulation"]["verdict"] == "present"
-    m1 = ModelSpec("M1", tuple(phi), tuple(c), select=False, heat=tuple(heat), edge_noise=True,
-                   **kw)
-    m2 = ModelSpec("M2", tuple(["net_fin_worth_gdp"] + [k for k in phi
-                                                        if k != "net_fin_worth_gdp"]),
-                   tuple(c), select=False, edge_noise=True)
-    out = {"definitions": {
-        "M1": "discovered ladder at its gated rung: unpenalised full-sample fit on the present "
-              "potential and conductance contenders, the present higher-rung terms of the "
-              "highest gated rung, and the present temperature contenders (constant T_0 "
-              "when none)",
-        "M2": "Darcy with kappa rho feedback plus sources: unpenalised full-sample fit on "
-              "net_fin_worth_gdp and the present potential and conductance contenders, "
-              "constant temperature T_0"},
-        "gated_rung": gated, "present_higher_terms": higher,
-        "not_combined": higher[1:] if len(higher) > 1 else []}
-    for spec in (m1, m2):
-        fit = fit_ladder(panel, cs, spec, settings)
-        params = fit.parameters()
-        out[spec.name] = {"parameters": params,
-                          "fluidnet": fluidnet_mapping(params, cs.stats.stds, cs.stats.means)}
-    out["standardisation"] = "results/discovery/frozen_config.json, key standardisation"
-    out["sources"] = ("S_t, g_t and the Baa spread are exogenous (Z.1 / FRED); forward "
-                      "simulation must forecast them and every contender the law needs with "
-                      "the shared forecaster (forecast.py) from t0 information")
-    return out
-
-
 # --- the run ------------------------------------------------------------------------------------
 
 def _fit_dict(obj, drop=("bag_coefficients", "bag_effects")) -> dict:
@@ -749,11 +814,23 @@ def prepare(*, quick: bool, config_path=None, log=print) -> dict:
     return {"cfg": cfg, "settings": s, "plan": p, "panel": panel, "contenders": cs}
 
 
+def score_origins(ctx, origin_results: list, s: dict) -> dict:
+    baselines = ["varx", "rw"] + list(ctx.forecast["matched_varx"])
+    models = baselines + list(ctx.forecast["specs"])
+    return forecast_scores(origin_results, models, s["forecast_horizons"], baselines)
+
+
 def make_context(prep: dict, st: dict) -> gate.GateContext:
     s, p = prep["settings"], prep["plan"]
     cfg_t = dict(s)
     specs = forecast_specs(p["rung4_forecast"])
+    matched = matched_varx(prep["panel"], prep["contenders"], specs, prep["cfg"],
+                           model_settings(s))
     fc = {"specs": specs, "settings": model_settings(s), "varx_lags": s["varx_lags"],
+          "matched": matched,
+          "matched_varx": {c["name"]: (c["lags"], c["ebic_gamma"]) for c in
+                           matched["candidates"]
+                           if c["name"] in {m["varx"] for m in matched["by_model"].values()}},
           "ebic_gamma": s["varx_ebic_gamma"], "exog_p": s["exog_p"],
           "exog_model": s["exog_model"], "n_paths": p["n_paths"],
           "horizons": list(s["forecast_horizons"]), "seed": fd.SEEDS["forecast"]}
@@ -783,10 +860,11 @@ def run_fit(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=print,
     col = _collect(run_pool(tasks, workers, ctx, log))
     seconds["stage3_units_wall"] = time.perf_counter() - t0
     seconds["stage3_units_cpu"] = col["seconds"]
-    models = ["varx", "rw"] + list(ctx.forecast["specs"])
-    scores = forecast_scores(col["origin"], models, s["forecast_horizons"])
+    scores = score_origins(ctx, col["origin"], s)
     power = stage0_power(cfg)
-    terms = build_terms(st, data_stats, col, scores, s, power, quick)
+    terms = finalise_terms(build_terms(st, data_stats, col, scores, s, power, quick), scores,
+                           ctx.forecast["matched"], st["support_c"], col["bag"].get("rung3", []),
+                           col["era"], power, quick)
     log("Dirichlet-energy null, spectral check, checkpoint")
     phi, cond, flux = rung1_fields(panel, cs, st["rung1"])
     dirichlet = gate.dirichlet_null(phi, cond, n_null=p["n_surrogates"],
@@ -820,6 +898,7 @@ def run_fit(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=print,
         "per_era_fits": col["era"],
         "data_statistics": data_stats,
         "forecast": scores,
+        "matched_varx": ctx.forecast["matched"],
         "varx_full_sample": {"p": varx_full.p, "n_params": varx_full.n_params,
                              "n_cov_params": varx_full.n_cov_params,
                              "method": varx_full.method,
@@ -843,56 +922,4 @@ def run_fit(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=print,
     canonical_json(out)
     write_json(out_dir / "fit_roles.json", out)
     log(f"done in {out['seconds']['total']:.0f} s -> {out_dir / 'fit_roles.json'}")
-    return out
-
-
-# --- pilot --------------------------------------------------------------------------------------
-
-def _unit_key(task) -> str:
-    if task[0] == "surrogate":
-        return ":".join(map(str, task[:3]))
-    return "origin" if task[0] == "origin" else ":".join(map(str, task[:2]))
-
-
-def run_pilot(*, workers: int, log=print) -> dict:
-    """Time one unit of each heavy step at the full settings and extrapolate (no result kept)."""
-    sha, dirty = git_state()
-    prep = prepare(quick=False)
-    s, p, panel, cs = prep["settings"], prep["plan"], prep["panel"], prep["contenders"]
-    t0 = time.perf_counter()
-    st = stages_1_2(panel, cs, s, p["n_bags"], lambda m: None)
-    stage12 = time.perf_counter() - t0
-    ctx = make_context(prep, st)
-    init_worker(ctx)
-    probe = [("surrogate", "rung4", "iaaft", 0), ("surrogate", "rung4", "shuffle", 0),
-             ("bag", "rung4", 0), ("era", "rung4", 1), ("origin", p["origins"][0]),
-             ("surrogate", "rung3", "phase", 0), ("surrogate", "rung2", "phase", 0),
-             ("surrogate", "heat", "phase", 0), ("surrogate", "rung1", "phase", 0),
-             ("surrogate", "rung1", "shuffle", 0), ("bag", "rung3", 0),
-             ("bag", "circulation", 0), ("era", "rung1", 1), ("era", "rung2", 1),
-             ("era", "rung3", 1), ("era", "circulation_t", 1)]
-    unit = {}
-    for task in probe:
-        if task[0] == "surrogate" and not gate.block_names(task[1], ctx):
-            continue
-        unit[_unit_key(task)] = run_unit(task)["seconds"]
-    counts: dict = {}
-    for task in _tasks(ctx, p, s):
-        counts[_unit_key(task)] = counts.get(_unit_key(task), 0) + 1
-    per = {}
-    for key, n in counts.items():
-        same_rung = [u for u in unit if u.split(":")[:2] == key.split(":")[:2]]
-        per[key] = n * unit.get(key, unit[same_rung[0]] if same_rung else 0.0)
-    cpu = float(sum(per.values()))
-    t0 = time.perf_counter()
-    gate.data_statistic("rung4", ctx)
-    data_stat = time.perf_counter() - t0 + sum(unit.get(f"surrogate:{r}:phase", 0)
-                                               for r in ("rung1", "heat", "rung2", "rung3"))
-    hours = (cpu / workers + stage12 + data_stat + 120) / 3600
-    out = {"git_sha": sha, "git_dirty": dirty, "workers": workers, "stage_1_2_seconds": stage12,
-           "unit_seconds": unit, "units": counts, "cpu_seconds_by_kind": per,
-           "cpu_seconds": cpu, "extrapolated_hours": hours}
-    for k, v in sorted(per.items(), key=lambda kv: -kv[1]):
-        log(f"{k}: {counts[k]} units, {v / 60:.1f} cpu-min")
-    log(f"stages 1+2 {stage12:.0f} s; extrapolated wall time on {workers} workers: {hours:.2f} h")
     return out
