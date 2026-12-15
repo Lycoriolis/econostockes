@@ -1,18 +1,20 @@
 {
+ "git_sha": "1086af22f9bc90bd28475925094898945cad5f0a",
+ "git_dirty": false,
  "workers": 4,
- "real_part_seconds": 41.038317913000355,
+ "real_part_seconds": 43.693189668993,
  "unit_seconds": {
-  "rung1": 12.740097767993575,
-  "rung2_calibration": 7.8923955890059005,
-  "rung2_evaluation": 16.381457762996433,
-  "rung3": 0.5821468729991466,
-  "temperature": 0.08724651599186473,
-  "model_choice": 119.39856279399828
+  "rung1": 10.634120613001869,
+  "rung2_calibration": 11.44475919000979,
+  "rung2_evaluation": 12.082903007001732,
+  "rung3": 0.5130677700071828,
+  "temperature": 0.08681601900025271,
+  "model_choice": 142.5593919599972
  },
  "model_choice_unit_by_truth": {
-  "M1": 109.5890595469973,
-  "M2": 93.13047752800048,
-  "M3": 155.47615130699705
+  "M1": 122.85885541699827,
+  "M2": 104.09618806699291,
+  "M3": 200.72313239600044
  },
  "units": {
   "rung1": 200,
@@ -23,14 +25,14 @@
   "model_choice": 36
  },
  "extrapolated_hours_all_snrs": {
-  "rung1": 0.17694580233324408,
-  "rung2_calibration": 0.04932747243128688,
-  "rung2_evaluation": 0.20476822203745543,
-  "rung3": 0.03234149294439703,
-  "temperature": 0.00024235143331073535,
-  "model_choice": 0.2984964069849957
+  "rung1": 0.14769611962502596,
+  "rung2_calibration": 0.07152974493756119,
+  "rung2_evaluation": 0.15103628758752166,
+  "rung3": 0.028503765000399046,
+  "temperature": 0.0002411556083340353,
+  "model_choice": 0.356398479899993
  },
- "extrapolated_total_hours_all_snrs": 0.773521280918301,
+ "extrapolated_total_hours_all_snrs": 0.7675425497891107,
  "feasible_snrs": [
   0.25,
   0.5,
