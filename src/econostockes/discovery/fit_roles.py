@@ -11,7 +11,8 @@ def identify_roles(fits, threshold: float, *, winner_share: float, variables=Non
     role only if the same slot carries the larger effect in at least `winner_share` of the bags
     in which any of them is selected, and in every era (era effects come from the same model
     as the bags); the winner is then "identified" and the other slots' contenders "excluded";
-    otherwise all of them are "not identified". A slot is
+    otherwise all of them are "not identified". An era in which no slot carries any effect, or
+    two slots tie at the top, has no winner (None), so that slot does not win every era. A slot is
     "filled" (with its identified contenders), "not identified", or "empty". Each contender
     must come from one fit only.
     """
@@ -82,6 +83,14 @@ def _winner(strong):
     counts = {s: bag_slots.count(s) for s in set(bag_slots)}
     role = max(counts, key=counts.get)
     n_eras = min(len(ev.era_effects) for _, ev in strong)
-    era_winners = [max((ev.era_effects[e], ev.slot) for _, ev in strong)[1]
+    era_winners = [_era_winner([(ev.era_effects[e], ev.slot) for _, ev in strong])
                    for e in range(n_eras)]
     return role, counts[role] / len(bag_slots), era_winners
+
+
+def _era_winner(effects) -> str | None:
+    """The slot with the largest era effect; None (no winner) when no slot carries any effect
+    or two slots tie at the top, so that era never confirms a role by the order of slot names."""
+    top = max(e for e, _ in effects)
+    leaders = {slot for e, slot in effects if e == top}
+    return leaders.pop() if top > 0 and len(leaders) == 1 else None
