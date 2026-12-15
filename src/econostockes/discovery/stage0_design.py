@@ -10,6 +10,9 @@ before the rerun's pilot and full run; every change from stage0a-1 is in `POST_H
 Version stage0a-3 (ruling R39, after the owner's decision "paired one-SE", taken on seeing the
 stage0a-2 band hold all 63 cells): the rung-1 penalty rule below is re-declared and committed
 before the round-3 pilot and full run; nothing else in the design changes.
+Version stage0a-4 (ruling R40, after the owner's decision "smallest tied penalty", taken on
+seeing the stage0a-3 choice sit on a real-data plateau): the plateau tie-break below is
+declared and committed before the round-4 pilot and full run; nothing else changes.
 
 Stage 0a (run before the real-data fit) has two parts:
 (A) synthetic power analysis with the Rust simulator on panels with the real structure (the
@@ -22,7 +25,7 @@ Stage 0b (settings that need the agent bank M4) is a procedure (`stage0b.run_sta
 settings and seeds are declared here and which runs unchanged after Task 8 builds the bank.
 """
 
-CONFIG_VERSION = "stage0a-3"
+CONFIG_VERSION = "stage0a-4"
 
 # --- the planted law of the synthetic real-structure worlds ------------------------------------
 PHI_NAMES = ("gross_saving_gdp", "net_fin_worth_gdp", "leverage_ratio", "val_return_4q_lag")
@@ -92,11 +95,23 @@ L1_C_GRID = (0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2)
 # selection_v1 (stage0a-1/2, unpaired: the band was best + sd(best's fold losses) / sqrt(K),
 # which the 1953-63 fold's loss inflated) is computed on the same table and reported beside
 # it, with its band size and whether its fit is empty.
+# Plateau tie-break (stage0a-4, ruling R40), after the paired rule picks the simplest in-band
+# cell c*. Two cells give the identical real CV fit when, in every fold, their fits have the
+# same set of active contender terms (potential and conductance) and their fold losses agree
+# within rtol PLATEAU_RTOL (atol 0). The l1_c plateau of c*: the in-band cells with c*'s l1_phi
+# whose fits are identical to c*'s; take its member with the smallest l1_c (c1). Then the l1_phi
+# plateau: the in-band cells with c1's l1_c whose fits are identical to c*'s; take its member
+# with the smallest l1_phi. The axes on which the plateau had more than one member are
+# reported. selection_v2 (stage0a-3: paired one-SE, simplest tie-break, i.e. c*) is reported
+# beside the choice, with selection_v1.
 # The chosen full-sample fit is recorded as empty when it has no potential and no conductance
 # contender term (every phi slope and every theta beyond the baseline exactly 0): its residual
-# is then the 1-perp J itself, so the synthetic residual bootstrap resamples real P J.
-# Plateau (reported in at_grid_edge): a chosen l1 on its grid's edge whose fold losses equal
-# those of the next value inward, the other penalty fixed.
+# is then the 1-perp J itself, so the synthetic residual bootstrap resamples real P J. Only the
+# emptiness and the numbers of active terms of real fits are recorded, never which contenders
+# are active (those belong to the Task 7 fit; stage0a-3 recorded them, see POST_HOC_CHANGES).
+# Plateau (reported in at_grid_edge): a chosen l1 on its grid's edge whose real CV fit is
+# identical (as above) to that of the next value inward, the other penalty fixed.
+PLATEAU_RTOL = 1e-9
 # Block length b: Politis-White (2004) automatic block length with the Patton-Politis-White
 # (2009) correction, circular/moving block version, on each sector's 1-perp residuals of the
 # full-sample rung-1 fit at the chosen penalties (stage0a-1: raw residuals, which carry the
@@ -307,4 +322,22 @@ POST_HOC_CHANGES: list[dict] = [
      "seen_before_change": "stage0a-2 frozen config and its review: selection (1.0, 0.2) with "
                            "63/63 cells in band, best cell (0.02, 0.01), the l1_phi 0.5 and "
                            "1.0 rows identical, the empty fit, every sweep rate"},
+    {"what": "rung-1 plateau tie-break: among the in-band cells whose real CV fit is identical "
+             "to the paired rule's simplest cell (same active terms in every fold, fold losses "
+             "equal within rtol 1e-9), the smallest l1_c, then the smallest l1_phi; "
+             "selection_v2 (paired one-SE, simplest tie-break): (l1_phi 0.05, l1_c 0.2), kept "
+             "and reported beside it. Real fits' active contenders are no longer recorded "
+             "(emptiness and term counts only)",
+     "why": "owner decision of 15 Dec 2026 (ruling R40), made after seeing the stage0a-3 "
+            "result: at l1_phi 0.05 the cells l1_c 0.01-0.2 give the same real CV fit (fold "
+            "losses equal to 1e-15, no conductance term in any fold), so the simplest "
+            "tie-break took the grid's top, where the planted conductance has no power "
+            "(inv_spread 0/40 at every SNR). Disclosed (review I-2): R39 was decided knowing "
+            "the stage0a-2 real fit was empty, and R40 after the committed stage0a-3 config "
+            "had recorded which contenders the real full-sample rung-1 fit selects; both rule "
+            "changes are therefore post hoc with respect to the real selections. That record "
+            "stays in git history (commit 6ce245c)",
+     "seen_before_change": "stage0a-3 frozen config and its review: selection (0.05, 0.2), "
+                           "band 21/63, the real fit's active contenders, the l1_c plateau, "
+                           "every sweep rate"},
 ]

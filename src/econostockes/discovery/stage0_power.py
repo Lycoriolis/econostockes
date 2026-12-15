@@ -148,7 +148,8 @@ def summarise_rung1(runs, snrs, infeasible) -> dict:
                      for th in design.INCLUSION_GRID}
     threshold, flagged = (design.INCLUSION_CANDIDATES[-1], True) if runs else (None, None)
     for th in design.INCLUSION_CANDIDATES if runs else ():
-        if pooled_null[str(th)] is not None and pooled_null[str(th)] <= design.MAX_NULL_FALSE_SELECTION:
+        rate = pooled_null[str(th)]
+        if rate is not None and rate <= design.MAX_NULL_FALSE_SELECTION:
             threshold, flagged = th, False
             break
     pooled_ci = {kind: {str(th): rate_ci95(r["inclusion"][n] >= th for r in runs for n in ns)

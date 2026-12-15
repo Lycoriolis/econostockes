@@ -60,7 +60,8 @@ def run_pilot(*, workers: int, log=print) -> dict:
               "model_choice": len(MODELS) * reps["confusion_seeds"]}
     hours = {k: counts[k] * unit[k] / workers / 3600 for k in counts}
     feasible, infeasible = feasible_snrs(structure, design.SNR_GRID)
-    out = {"git_sha": sha, "git_dirty": dirty, "workers": workers, "real_part_seconds": real_seconds, "unit_seconds": unit,
+    out = {"git_sha": sha, "git_dirty": dirty, "workers": workers,
+           "real_part_seconds": real_seconds, "unit_seconds": unit,
            "model_choice_unit_by_truth": choice, "units": counts,
            "extrapolated_hours_all_snrs": hours,
            "extrapolated_total_hours_all_snrs": sum(hours.values()) + real_seconds / 3600,

@@ -1,11 +1,15 @@
 """Stage 0a (B): calibration on the real fit window only (1953Q3-2014Q4, allow_holdout=False).
 
-Only cross-validation losses and residual statistics are recorded here, never the real fit's
-coefficients or inclusions (those belong to the Task 7 fit, after the freeze).
+Only cross-validation losses, residual statistics and, for the rung-1 fits at the selected
+penalties, whether the full-sample fit is empty and how many potential / conductance terms it
+has are recorded here, never the real fit's coefficients or which contenders it selects (those
+belong to the Task 7 fit, after the freeze; stage0a-3 recorded them, disclosed in
+`stage0_design.POST_HOC_CHANGES`).
 
 - Rung-1 penalties (l1_phi, l1_c): blocked K-fold CV over contiguous quarters, paired one-SE
-  rule on the 1-perp loss (the raw-J loss, the unpaired selection_v1 and whether each choice's
-  full-sample fit is empty reported beside it).
+  rule on the 1-perp loss, then the plateau tie-break (the smallest penalties giving the same
+  real CV fit); the raw-J loss, selection_v1 (unpaired) and selection_v2 (paired, simplest)
+  reported beside it.
 - Block length b: Politis-White automatic block length (Politis & White 2004, corrected by
   Patton, Politis & White 2009), circular/moving-block version, per sector on the 1-perp
   residuals of the full-sample rung-1 fit at the chosen penalties; b = median over sectors,
@@ -79,17 +83,45 @@ def _active(d, sol) -> dict:
     return {"empty": not phi and not c, "active_phi": phi, "active_c": c}
 
 
+def _counts(active: dict) -> dict:
+    """What Stage 0 records of a real fit: emptiness and term counts, never the names."""
+    return {"empty": active["empty"], "n_active_phi": len(active["active_phi"]),
+            "n_active_c": len(active["active_c"])}
+
+
 def active_terms(panel: DiscoveryPanel, contenders: ContenderSet, *, l1_phi: float,
                  l1_c: float) -> dict:
     """The potential and conductance contender terms of the full-sample rung-1 fit; "empty"
-    when there are none (alpha and the baseline conductance alone)."""
+    when there are none (alpha and the baseline conductance alone). Not written to Stage 0
+    output for real data (`_counts`)."""
     d = assemble(panel, contenders, list(design.PHI_NAMES), list(design.C_NAMES))
     return _active(d, solve_bilinear(d, np.arange(len(d.quarters)), l1_phi, l1_c))
 
 
+def same_fit(a: dict, b: dict) -> bool:
+    """Identical CV fits: the same active terms in every fold and fold losses equal within
+    rtol PLATEAU_RTOL (`stage0_design`)."""
+    return (list(a["_fold_active"]) == list(b["_fold_active"])
+            and bool(np.allclose(a["fold_mse"], b["fold_mse"], rtol=design.PLATEAU_RTOL,
+                                 atol=0.0)))
+
+
+def plateau_tie_break(chosen: dict, band: list[dict]) -> tuple[dict, dict]:
+    """Ruling R40: the smallest l1_c among the in-band cells with chosen's l1_phi and its real
+    CV fit, then the smallest l1_phi among the in-band cells with that l1_c and the same fit."""
+    on_c = [r for r in band if r["l1_phi"] == chosen["l1_phi"] and same_fit(r, chosen)]
+    c1 = min(on_c, key=lambda r: r["l1_c"])
+    on_phi = [r for r in band if r["l1_c"] == c1["l1_c"] and same_fit(r, chosen)]
+    c2 = min(on_phi, key=lambda r: r["l1_phi"])
+    axes = [axis for axis, members in (("l1_c", on_c), ("l1_phi", on_phi)) if len(members) > 1]
+    return c2, {"rule": "smallest tied penalty (ruling R40)", "rtol": design.PLATEAU_RTOL,
+                "axes": axes, "members_l1_c": sorted(r["l1_c"] for r in on_c),
+                "members_l1_phi": sorted(r["l1_phi"] for r in on_phi)}
+
+
 def _plateau(table: list[dict], chosen: dict, key: str, grid) -> bool | None:
-    """Whether the chosen value, on its grid's edge, has the fold losses of the next value
-    inward (the other penalty fixed); None when it is not on an edge."""
+    """Whether the chosen value, on its grid's edge, gives the same real CV fit (`same_fit`) as
+    the next value inward (the other penalty fixed); None when it is not on an edge."""
     grid = list(grid)
     v = chosen[key]
     if len(grid) < 2 or v not in (grid[0], grid[-1]):
@@ -97,7 +129,7 @@ def _plateau(table: list[dict], chosen: dict, key: str, grid) -> bool | None:
     inner = grid[1] if v == grid[0] else grid[-2]
     other = "l1_c" if key == "l1_phi" else "l1_phi"
     row = next(r for r in table if r[key] == inner and r[other] == chosen[other])
-    return bool(np.array_equal(row["fold_mse"], chosen["fold_mse"]))
+    return same_fit(row, chosen)
 
 
 EMPTY_NOTE = ("the chosen full-sample rung-1 fit is empty (no potential and no conductance "
@@ -118,7 +150,7 @@ def rung1_cv(panel: DiscoveryPanel, contenders: ContenderSet, *, phi_grid, c_gri
     table = []
     for l1_phi in phi_grid:
         for l1_c in c_grid:
-            perp, raw, active_c = [], [], []
+            perp, raw, active_c, fold_active = [], [], [], []
             for fold in folds:
                 sol = solve_bilinear(d, np.setdiff1d(everything, fold), l1_phi, l1_c)
                 y, fitted = _predict(d, fold, sol)
@@ -126,41 +158,52 @@ def rung1_cv(panel: DiscoveryPanel, contenders: ContenderSet, *, phi_grid, c_gri
                 raw.append(float(np.mean(err**2)))
                 perp.append(float(np.mean((err @ P_PROJ) ** 2)))
                 active_c.append(int(np.count_nonzero(sol.theta[1:])))
+                terms = _active(d, sol)
+                fold_active.append(frozenset(terms["active_phi"] + terms["active_c"]))
             table.append({"l1_phi": float(l1_phi), "l1_c": float(l1_c),
                           "cv_mse": float(np.mean(perp)),
                           "cv_mse_se": float(np.std(perp, ddof=1) / np.sqrt(n_folds)),
                           "cv_mse_raw": float(np.mean(raw)),
                           "cv_mse_raw_se": float(np.std(raw, ddof=1) / np.sqrt(n_folds)),
                           "fold_mse": perp, "fold_mse_raw": raw,
-                          "fold_active_conductance": active_c})
-    best, chosen, band = one_se_choice(table, "cv_mse", paired=True)
+                          "fold_active_conductance": active_c, "_fold_active": fold_active})
+    best, simplest, band = one_se_choice(table, "cv_mse", paired=True)
+    chosen, tie = plateau_tie_break(simplest, band)
     _, chosen_v1, band_v1 = one_se_choice(table, "cv_mse", paired=False)
     best_raw, chosen_raw, _ = one_se_choice(table, "cv_mse_raw", paired=True)
     sol = solve_bilinear(d, everything, chosen["l1_phi"], chosen["l1_c"])
     y, fitted = _predict(d, everything, sol)
     residuals = ((y - fitted).reshape(t, -1)) * d.scale
-    fit = _active(d, sol)
+    fit = _counts(_active(d, sol))
     if fit["empty"]:
         fit["note"] = EMPTY_NOTE
-    fit_v1 = _active(d, solve_bilinear(d, everything, chosen_v1["l1_phi"], chosen_v1["l1_c"]))
+    fit_of = lambda r: _counts(_active(d, solve_bilinear(d, everything, r["l1_phi"], r["l1_c"])))
+    fit_v1, fit_v2 = fit_of(chosen_v1), fit_of(simplest)
+    plateau = {"l1_phi": _plateau(table, chosen, "l1_phi", phi_grid),
+               "l1_c": _plateau(table, chosen, "l1_c", c_grid)}
+    for row in table:
+        del row["_fold_active"]
     pick = lambda r, loss: {"l1_phi": r["l1_phi"], "l1_c": r["l1_c"], loss: r[loss],
                             f"{loss}_se": r[f"{loss}_se"]}
     return {"grid_phi": [float(g) for g in phi_grid], "grid_c": [float(g) for g in c_grid],
             "n_folds": n_folds, "folds": [[d.quarters[f[0]], d.quarters[f[-1]]] for f in folds],
             "units": "J divided by its rms over the sample",
             "loss": "mean squared error of the 1-perp projection of held-out J / scale",
-            "rule": "paired one-SE", "table": table, "best": pick(best, "cv_mse"),
-            "chosen": pick(chosen, "cv_mse"),
+            "rule": "paired one-SE, smallest tied penalty", "table": table,
+            "best": pick(best, "cv_mse"), "chosen": pick(chosen, "cv_mse"),
             "band": {"n_in_band": len(band), "n_cells": len(table),
                      "cells": [[r["l1_phi"], r["l1_c"]] for r in band]},
-            "plateau": {"l1_phi": _plateau(table, chosen, "l1_phi", phi_grid),
-                        "l1_c": _plateau(table, chosen, "l1_c", c_grid)},
-            "chosen_fit": fit,
+            "plateau_tie_break": tie, "plateau": plateau, "chosen_fit": fit,
+            "selection_v2": {"rule": "paired one-SE, simplest tie-break",
+                             "l1_phi": simplest["l1_phi"], "l1_c": simplest["l1_c"],
+                             "cv_mse": simplest["cv_mse"], "empty_fit": fit_v2["empty"],
+                             "n_active_phi": fit_v2["n_active_phi"],
+                             "n_active_c": fit_v2["n_active_c"]},
             "selection_v1": {"rule": "unpaired one-SE", "l1_phi": chosen_v1["l1_phi"],
                              "l1_c": chosen_v1["l1_c"], "n_in_band": len(band_v1),
                              "n_cells": len(table), "empty_fit": fit_v1["empty"],
-                             "active_phi": fit_v1["active_phi"],
-                             "active_c": fit_v1["active_c"]},
+                             "n_active_phi": fit_v1["n_active_phi"],
+                             "n_active_c": fit_v1["n_active_c"]},
             "raw_loss": {"best": pick(best_raw, "cv_mse_raw"),
                          "chosen": pick(chosen_raw, "cv_mse_raw")},
             "chosen_active_conductance_by_fold": chosen["fold_active_conductance"],
@@ -252,7 +295,8 @@ def exogenous_order(panel: DiscoveryPanel, grid) -> dict:
         rows = np.arange(pmax, len(z))
         total = 0.0
         for j in range(z.shape[1]):
-            X = np.column_stack([np.ones(len(rows))] + [z[rows - lag, j] for lag in range(1, p + 1)])
+            lags = [z[rows - lag, j] for lag in range(1, p + 1)]
+            X = np.column_stack([np.ones(len(rows)), *lags])
             y = z[rows, j]
             coef = np.linalg.lstsq(X, y, rcond=None)[0]
             rss = float(np.sum((y - X @ coef) ** 2))

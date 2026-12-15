@@ -18,10 +18,12 @@ from econostockes.discovery.nulls import DETRENDS
 from econostockes.discovery.panel import RAW, DiscoveryPanel, quarter_index, quarter_label
 from econostockes.discovery.stage0_config import checksum, finalise, holdout_mentions, verify_checksum
 from econostockes.discovery.stage0_cv import (
+    _plateau,
     active_terms,
     grid_edges,
     one_se_choice,
     ones_invariance,
+    plateau_tie_break,
     politis_white_block_length,
 )
 from econostockes.discovery.stage0_power import summarise_rung3
@@ -104,15 +106,26 @@ def assert_valid_config(cfg: dict) -> None:
                              "whole_grid_in_band"}
         assert edge["edge"] in ("lower", "upper")
     r1 = cv["rung1"]
-    assert r1["rule"] == "paired one-SE"
+    assert r1["rule"] == "paired one-SE, smallest tied penalty"
     assert 1 <= r1["band"]["n_in_band"] <= r1["band"]["n_cells"] == len(r1["table"])
     v1 = r1["selection_v1"]
     assert v1["rule"] == "unpaired one-SE" and isinstance(v1["empty_fit"], bool)
     assert 1 <= v1["n_in_band"] <= v1["n_cells"]
+    v2 = r1["selection_v2"]
+    assert v2["rule"] == "paired one-SE, simplest tie-break" and isinstance(v2["empty_fit"], bool)
+    tie = r1["plateau_tie_break"]
+    assert set(tie["axes"]) <= {"l1_phi", "l1_c"} and tie["rtol"] == design.PLATEAU_RTOL
+    assert r1["chosen"]["l1_c"] == min(tie["members_l1_c"])
+    assert r1["chosen"]["l1_phi"] == min(tie["members_l1_phi"])
+    assert r1["chosen"]["l1_phi"] <= v2["l1_phi"] and r1["chosen"]["l1_c"] <= v2["l1_c"]
     fit = r1["chosen_fit"]
     assert isinstance(fit["empty"], bool)
-    assert fit["empty"] == (not fit["active_phi"] and not fit["active_c"])
+    assert fit["empty"] == (fit["n_active_phi"] == 0 and fit["n_active_c"] == 0)
     assert ("note" in fit) == fit["empty"]
+    # which real contenders the fit selects belongs to Task 7: never recorded here
+    for section in (fit, v1, v2):
+        assert not {"active_phi", "active_c"} & set(section)
+    assert not any("_fold_active" in row for row in r1["table"])
     inv = cv["ones_invariance"]
     assert inv["max_abs_coefficient_difference"] < 1e-8
     assert inv["max_abs_fitted_difference"] < 1e-8
@@ -365,6 +378,43 @@ def test_the_paired_one_se_rule_ignores_a_fold_every_cell_finds_hard():
     b, chosen, band = one_se_choice(table, "cv_mse", paired=True)
     assert b is best and chosen is tied
     assert band == [best, tied]
+
+
+def tied(l1_phi, l1_c, folds, active):
+    row = cell(l1_phi, l1_c, folds)
+    row["_fold_active"] = [frozenset(a) for a in active]
+    return row
+
+
+def test_the_plateau_tie_break_takes_the_smallest_penalty_giving_the_same_real_fit():
+    folds = [1.0, 0.2, 0.3, 0.25]
+    same = [{"x"}, {"x"}, {"x"}, {"x"}]
+    top = tied(0.05, 0.2, folds, same)                                 # the simplest cell c*
+    mid = tied(0.05, 0.1, [f * (1 + 1e-12) for f in folds], same)       # equal within rtol
+    low = tied(0.05, 0.01, folds, same)
+    other_set = tied(0.05, 0.005, folds, [{"x", "c"}] + same[1:])   # equal losses, new term
+    moved = tied(0.05, 0.002, [f * 1.001 for f in folds], same)       # same terms, new losses
+    out_of_band = tied(0.05, 0.001, folds, same)
+    phi_mate = tied(0.02, 0.01, folds, same)                         # l1_phi plateau at c1
+    band = [top, mid, low, other_set, moved, phi_mate]
+    chosen, info = plateau_tie_break(top, band)
+    assert chosen is phi_mate
+    assert info["axes"] == ["l1_c", "l1_phi"]
+    assert info["members_l1_c"] == [0.01, 0.1, 0.2]
+    assert info["members_l1_phi"] == [0.02, 0.05]
+    assert out_of_band not in band
+    # no plateau: c* stays
+    alone, info = plateau_tie_break(moved, [moved, top])
+    assert alone is moved and info["axes"] == []
+
+
+def test_the_edge_plateau_flag_uses_the_identical_fit_test():
+    folds = [1.0, 0.2, 0.3, 0.25]
+    same = [{"x"}] * 4
+    table = [tied(0.05, 0.1, [f * (1 + 1e-13) for f in folds], same), tied(0.05, 0.2, folds, same)]
+    assert _plateau(table, table[1], "l1_c", [0.1, 0.2]) is True
+    table[0]["_fold_active"] = [frozenset({"x", "c"})] + table[0]["_fold_active"][1:]
+    assert _plateau(table, table[1], "l1_c", [0.1, 0.2]) is False
 
 
 def test_binomial_intervals_are_clopper_pearson():
