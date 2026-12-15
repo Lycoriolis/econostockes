@@ -1,7 +1,7 @@
 {
- "config_version": "stage0a-3",
+ "config_version": "stage0a-4",
  "mode": "full",
- "git_sha": "1086af22f9bc90bd28475925094898945cad5f0a",
+ "git_sha": "0258ac03aaccfa03b8062c004311425aea16c04c",
  "git_dirty": false,
  "continued_after_no_go": false,
  "fit_window": {
@@ -97,7 +97,7 @@
   "era_t_threshold": 1.96,
   "era_t_disclosure": "The |t| <= 1.96 allowance for 1953-73 was set by the owner after seeing t = -1.61 for corporate net borrowing in 1953-69 (spec section 6, Stage 3, test 4); strict same-sign consistency across all three eras is reported beside it as a sensitivity check.",
   "l1_phi": 0.05,
-  "l1_c": 0.2,
+  "l1_c": 0.01,
   "l1_T": 0.05,
   "rung2_folds": 5,
   "mem_taus": [
@@ -197,7 +197,7 @@
    ],
    "units": "J divided by its rms over the sample",
    "loss": "mean squared error of the 1-perp projection of held-out J / scale",
-   "rule": "paired one-SE",
+   "rule": "paired one-SE, smallest tied penalty",
    "table": [
     {
      "l1_phi": 0.01,
@@ -2224,9 +2224,9 @@
    },
    "chosen": {
     "l1_phi": 0.05,
-    "l1_c": 0.2,
-    "cv_mse": 0.4465793126395368,
-    "cv_mse_se": 0.16090570267101448
+    "l1_c": 0.01,
+    "cv_mse": 0.44657931263953715,
+    "cv_mse_se": 0.16090570267101462
    },
    "band": {
     "n_in_band": 21,
@@ -2318,17 +2318,40 @@
      ]
     ]
    },
+   "plateau_tie_break": {
+    "rule": "smallest tied penalty (ruling R40)",
+    "rtol": 1e-09,
+    "axes": [
+     "l1_c"
+    ],
+    "members_l1_c": [
+     0.01,
+     0.02,
+     0.05,
+     0.1,
+     0.2
+    ],
+    "members_l1_phi": [
+     0.05
+    ]
+   },
    "plateau": {
     "l1_phi": null,
-    "l1_c": false
+    "l1_c": null
    },
    "chosen_fit": {
     "empty": false,
-    "active_phi": [
-     "gross_saving_gdp",
-     "net_fin_worth_gdp"
-    ],
-    "active_c": []
+    "n_active_phi": 2,
+    "n_active_c": 0
+   },
+   "selection_v2": {
+    "rule": "paired one-SE, simplest tie-break",
+    "l1_phi": 0.05,
+    "l1_c": 0.2,
+    "cv_mse": 0.4465793126395368,
+    "empty_fit": false,
+    "n_active_phi": 2,
+    "n_active_c": 0
    },
    "selection_v1": {
     "rule": "unpaired one-SE",
@@ -2337,8 +2360,8 @@
     "n_in_band": 63,
     "n_cells": 63,
     "empty_fit": true,
-    "active_phi": [],
-    "active_c": []
+    "n_active_phi": 0,
+    "n_active_c": 0
    },
    "raw_loss": {
     "best": {
@@ -2401,10 +2424,10 @@
   "ones_invariance": {
    "penalties": {
     "l1_phi": 0.05,
-    "l1_c": 0.2
+    "l1_c": 0.01
    },
-   "max_abs_coefficient_difference": 2.708944180085382e-14,
-   "max_abs_fitted_difference": 1.0570965189763905e-16,
+   "max_abs_coefficient_difference": 7.460698725481052e-14,
+   "max_abs_fitted_difference": 1.7558552349099367e-16,
    "max_abs_fitted_sector_sum": 1.13473637630234e-17,
    "scale_raw": 0.01075873330837677,
    "scale_perp": 0.010404104492342574,
@@ -2903,24 +2926,6 @@
   },
   "at_grid_edge": [
    {
-    "setting": "l1_c",
-    "value": 0.2,
-    "grid": [
-     0.0005,
-     0.001,
-     0.002,
-     0.005,
-     0.01,
-     0.02,
-     0.05,
-     0.1,
-     0.2
-    ],
-    "edge": "upper",
-    "plateau": false,
-    "whole_grid_in_band": false
-   },
-   {
     "setting": "exog_p",
     "value": 1,
     "grid": [
@@ -2934,7 +2939,7 @@
     "whole_grid_in_band": null
    }
   ],
-  "seconds": 58.651450318007846
+  "seconds": 36.41315608800505
  },
  "go_no_go": {
   "reading": "the slack is a node (owner decision of 15 Dec 2026)",
@@ -2975,59 +2980,59 @@
     "0.25": {
      "feasible": true,
      "n_worlds": 40,
-     "mean_r2": 0.5639215703655018,
+     "mean_r2": 0.5943953635834254,
      "mean_inclusion": {
-      "gross_saving_gdp": 0.9795,
-      "net_fin_worth_gdp": 0.21800000000000003,
-      "leverage_ratio": 0.9664999999999999,
-      "val_return_4q_lag": 0.038,
-      "inv_spread": 0.3875,
-      "pair_mass": 0.0,
-      "gravity": 0.0
+      "gross_saving_gdp": 0.9235,
+      "net_fin_worth_gdp": 0.127,
+      "leverage_ratio": 0.9730000000000001,
+      "val_return_4q_lag": 0.016,
+      "inv_spread": 0.993,
+      "pair_mass": 0.0205,
+      "gravity": 0.068
      },
      "selection_rate": {
       "0.6": {
-       "gross_saving_gdp": 1.0,
-       "net_fin_worth_gdp": 0.025,
+       "gross_saving_gdp": 0.95,
+       "net_fin_worth_gdp": 0.05,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.075,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.7": {
-       "gross_saving_gdp": 0.975,
+       "gross_saving_gdp": 0.925,
        "net_fin_worth_gdp": 0.025,
-       "leverage_ratio": 0.975,
+       "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.8": {
-       "gross_saving_gdp": 0.975,
+       "gross_saving_gdp": 0.925,
        "net_fin_worth_gdp": 0.025,
-       "leverage_ratio": 0.925,
+       "leverage_ratio": 0.95,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.9": {
-       "gross_saving_gdp": 0.95,
+       "gross_saving_gdp": 0.775,
        "net_fin_worth_gdp": 0.025,
-       "leverage_ratio": 0.925,
+       "leverage_ratio": 0.95,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.95": {
-       "gross_saving_gdp": 0.925,
+       "gross_saving_gdp": 0.55,
        "net_fin_worth_gdp": 0.0,
-       "leverage_ratio": 0.875,
+       "leverage_ratio": 0.9,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       }
@@ -3035,16 +3040,16 @@
      "selection_ci95": {
       "0.6": {
        "gross_saving_gdp": {
-        "k": 40,
+        "k": 38,
         "n": 40,
-        "lo": 0.9119026971211976,
-        "hi": 1.0
+        "lo": 0.8308031360405823,
+        "hi": 0.9938863534006491
        },
        "net_fin_worth_gdp": {
-        "k": 1,
+        "k": 2,
         "n": 40,
-        "lo": 0.0006327449320494191,
-        "hi": 0.13158585848276572
+        "lo": 0.006113646599350838,
+        "hi": 0.16919686395941763
        },
        "leverage_ratio": {
         "k": 40,
@@ -3059,10 +3064,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 3,
+        "k": 40,
         "n": 40,
-        "lo": 0.01574217985104153,
-        "hi": 0.20386474873289895
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3079,10 +3084,10 @@
       },
       "0.7": {
        "gross_saving_gdp": {
-        "k": 39,
+        "k": 37,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.796135251267101,
+        "hi": 0.9842578201489585
        },
        "net_fin_worth_gdp": {
         "k": 1,
@@ -3091,10 +3096,10 @@
         "hi": 0.13158585848276572
        },
        "leverage_ratio": {
-        "k": 39,
+        "k": 40,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3103,10 +3108,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3123,10 +3128,10 @@
       },
       "0.8": {
        "gross_saving_gdp": {
-        "k": 39,
+        "k": 37,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.796135251267101,
+        "hi": 0.9842578201489585
        },
        "net_fin_worth_gdp": {
         "k": 1,
@@ -3135,10 +3140,10 @@
         "hi": 0.13158585848276572
        },
        "leverage_ratio": {
-        "k": 37,
+        "k": 38,
         "n": 40,
-        "lo": 0.796135251267101,
-        "hi": 0.9842578201489585
+        "lo": 0.8308031360405823,
+        "hi": 0.9938863534006491
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3147,10 +3152,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3167,10 +3172,10 @@
       },
       "0.9": {
        "gross_saving_gdp": {
-        "k": 38,
+        "k": 31,
         "n": 40,
-        "lo": 0.8308031360405823,
-        "hi": 0.9938863534006491
+        "lo": 0.6154883226965773,
+        "hi": 0.891603361015928
        },
        "net_fin_worth_gdp": {
         "k": 1,
@@ -3179,10 +3184,10 @@
         "hi": 0.13158585848276572
        },
        "leverage_ratio": {
-        "k": 37,
+        "k": 38,
         "n": 40,
-        "lo": 0.796135251267101,
-        "hi": 0.9842578201489585
+        "lo": 0.8308031360405823,
+        "hi": 0.9938863534006491
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3191,10 +3196,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3211,10 +3216,10 @@
       },
       "0.95": {
        "gross_saving_gdp": {
-        "k": 37,
+        "k": 22,
         "n": 40,
-        "lo": 0.796135251267101,
-        "hi": 0.9842578201489585
+        "lo": 0.3849067945340133,
+        "hi": 0.7074116499601201
        },
        "net_fin_worth_gdp": {
         "k": 0,
@@ -3223,10 +3228,10 @@
         "hi": 0.08809730287880237
        },
        "leverage_ratio": {
-        "k": 35,
+        "k": 36,
         "n": 40,
-        "lo": 0.7319670826382796,
-        "hi": 0.9581403738613833
+        "lo": 0.7633626001239001,
+        "hi": 0.9720745847057807
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3235,10 +3240,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3262,15 +3267,15 @@
     "0.5": {
      "feasible": true,
      "n_worlds": 40,
-     "mean_r2": 0.7012517672286692,
+     "mean_r2": 0.7350865832317617,
      "mean_inclusion": {
-      "gross_saving_gdp": 0.9890000000000001,
-      "net_fin_worth_gdp": 0.191,
-      "leverage_ratio": 0.9865,
-      "val_return_4q_lag": 0.023,
-      "inv_spread": 0.483,
-      "pair_mass": 0.0,
-      "gravity": 0.0
+      "gross_saving_gdp": 0.975,
+      "net_fin_worth_gdp": 0.062,
+      "leverage_ratio": 0.9905000000000002,
+      "val_return_4q_lag": 0.0055,
+      "inv_spread": 0.9970000000000001,
+      "pair_mass": 0.0035000000000000005,
+      "gravity": 0.031000000000000007
      },
      "selection_rate": {
       "0.6": {
@@ -3278,43 +3283,43 @@
        "net_fin_worth_gdp": 0.025,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.3,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.7": {
        "gross_saving_gdp": 1.0,
-       "net_fin_worth_gdp": 0.0,
+       "net_fin_worth_gdp": 0.025,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.025,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.8": {
        "gross_saving_gdp": 0.975,
-       "net_fin_worth_gdp": 0.0,
+       "net_fin_worth_gdp": 0.025,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.9": {
-       "gross_saving_gdp": 0.975,
+       "gross_saving_gdp": 0.925,
        "net_fin_worth_gdp": 0.0,
-       "leverage_ratio": 0.95,
+       "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.95": {
-       "gross_saving_gdp": 0.95,
+       "gross_saving_gdp": 0.875,
        "net_fin_worth_gdp": 0.0,
-       "leverage_ratio": 0.95,
+       "leverage_ratio": 0.975,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       }
@@ -3346,10 +3351,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 12,
+        "k": 40,
         "n": 40,
-        "lo": 0.16562720439323558,
-        "hi": 0.4653162852541233
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3372,10 +3377,10 @@
         "hi": 1.0
        },
        "net_fin_worth_gdp": {
-        "k": 0,
+        "k": 1,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.0006327449320494191,
+        "hi": 0.13158585848276572
        },
        "leverage_ratio": {
         "k": 40,
@@ -3390,10 +3395,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 1,
+        "k": 40,
         "n": 40,
-        "lo": 0.0006327449320494191,
-        "hi": 0.13158585848276572
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3416,6 +3421,50 @@
         "hi": 0.9993672550679505
        },
        "net_fin_worth_gdp": {
+        "k": 1,
+        "n": 40,
+        "lo": 0.0006327449320494191,
+        "hi": 0.13158585848276572
+       },
+       "leverage_ratio": {
+        "k": 40,
+        "n": 40,
+        "lo": 0.9119026971211976,
+        "hi": 1.0
+       },
+       "val_return_4q_lag": {
+        "k": 0,
+        "n": 40,
+        "lo": 0.0,
+        "hi": 0.08809730287880237
+       },
+       "inv_spread": {
+        "k": 40,
+        "n": 40,
+        "lo": 0.9119026971211976,
+        "hi": 1.0
+       },
+       "pair_mass": {
+        "k": 0,
+        "n": 40,
+        "lo": 0.0,
+        "hi": 0.08809730287880237
+       },
+       "gravity": {
+        "k": 0,
+        "n": 40,
+        "lo": 0.0,
+        "hi": 0.08809730287880237
+       }
+      },
+      "0.9": {
+       "gross_saving_gdp": {
+        "k": 37,
+        "n": 40,
+        "lo": 0.796135251267101,
+        "hi": 0.9842578201489585
+       },
+       "net_fin_worth_gdp": {
         "k": 0,
         "n": 40,
         "lo": 0.0,
@@ -3434,54 +3483,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
-       },
-       "pair_mass": {
-        "k": 0,
-        "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
-       },
-       "gravity": {
-        "k": 0,
-        "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
-       }
-      },
-      "0.9": {
-       "gross_saving_gdp": {
-        "k": 39,
-        "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
-       },
-       "net_fin_worth_gdp": {
-        "k": 0,
-        "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
-       },
-       "leverage_ratio": {
-        "k": 38,
-        "n": 40,
-        "lo": 0.8308031360405823,
-        "hi": 0.9938863534006491
-       },
-       "val_return_4q_lag": {
-        "k": 0,
-        "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
-       },
-       "inv_spread": {
-        "k": 0,
-        "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3498,10 +3503,10 @@
       },
       "0.95": {
        "gross_saving_gdp": {
-        "k": 38,
+        "k": 35,
         "n": 40,
-        "lo": 0.8308031360405823,
-        "hi": 0.9938863534006491
+        "lo": 0.7319670826382796,
+        "hi": 0.9581403738613833
        },
        "net_fin_worth_gdp": {
         "k": 0,
@@ -3510,10 +3515,10 @@
         "hi": 0.08809730287880237
        },
        "leverage_ratio": {
-        "k": 38,
+        "k": 39,
         "n": 40,
-        "lo": 0.8308031360405823,
-        "hi": 0.9938863534006491
+        "lo": 0.8684141415172343,
+        "hi": 0.9993672550679505
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3522,10 +3527,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3549,15 +3554,15 @@
     "1.0": {
      "feasible": true,
      "n_worlds": 40,
-     "mean_r2": 0.8022959347211167,
+     "mean_r2": 0.8369410332380024,
      "mean_inclusion": {
-      "gross_saving_gdp": 0.9940000000000001,
-      "net_fin_worth_gdp": 0.193,
-      "leverage_ratio": 0.9949999999999999,
-      "val_return_4q_lag": 0.013500000000000002,
-      "inv_spread": 0.5515000000000001,
-      "pair_mass": 0.0,
-      "gravity": 0.0
+      "gross_saving_gdp": 0.99,
+      "net_fin_worth_gdp": 0.0325,
+      "leverage_ratio": 0.9935,
+      "val_return_4q_lag": 0.0015,
+      "inv_spread": 0.999,
+      "pair_mass": 0.0005,
+      "gravity": 0.006500000000000001
      },
      "selection_rate": {
       "0.6": {
@@ -3565,7 +3570,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.4,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3574,7 +3579,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.1,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3583,7 +3588,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3592,16 +3597,16 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.95": {
-       "gross_saving_gdp": 0.975,
+       "gross_saving_gdp": 0.95,
        "net_fin_worth_gdp": 0.0,
-       "leverage_ratio": 0.95,
+       "leverage_ratio": 0.975,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       }
@@ -3633,10 +3638,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 16,
+        "k": 40,
         "n": 40,
-        "lo": 0.2486499865877438,
-        "hi": 0.5667329478067034
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3677,10 +3682,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 4,
+        "k": 40,
         "n": 40,
-        "lo": 0.027925415294219307,
-        "hi": 0.23663739987609986
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3721,10 +3726,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3765,10 +3770,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3785,10 +3790,10 @@
       },
       "0.95": {
        "gross_saving_gdp": {
-        "k": 39,
+        "k": 38,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.8308031360405823,
+        "hi": 0.9938863534006491
        },
        "net_fin_worth_gdp": {
         "k": 0,
@@ -3797,10 +3802,10 @@
         "hi": 0.08809730287880237
        },
        "leverage_ratio": {
-        "k": 38,
+        "k": 39,
         "n": 40,
-        "lo": 0.8308031360405823,
-        "hi": 0.9938863534006491
+        "lo": 0.8684141415172343,
+        "hi": 0.9993672550679505
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -3809,10 +3814,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3836,13 +3841,13 @@
     "2.0": {
      "feasible": true,
      "n_worlds": 40,
-     "mean_r2": 0.8656034002205606,
+     "mean_r2": 0.9005204509197814,
      "mean_inclusion": {
-      "gross_saving_gdp": 0.9955,
-      "net_fin_worth_gdp": 0.209,
-      "leverage_ratio": 0.9960000000000001,
-      "val_return_4q_lag": 0.0055,
-      "inv_spread": 0.58,
+      "gross_saving_gdp": 0.9940000000000001,
+      "net_fin_worth_gdp": 0.0125,
+      "leverage_ratio": 0.9970000000000001,
+      "val_return_4q_lag": 0.0,
+      "inv_spread": 0.9995,
       "pair_mass": 0.0,
       "gravity": 0.0
      },
@@ -3852,7 +3857,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.525,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3861,7 +3866,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.125,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3870,7 +3875,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -3879,16 +3884,16 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.95": {
        "gross_saving_gdp": 0.975,
        "net_fin_worth_gdp": 0.0,
-       "leverage_ratio": 0.975,
+       "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       }
@@ -3920,10 +3925,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 21,
+        "k": 40,
         "n": 40,
-        "lo": 0.3612801352640621,
-        "hi": 0.6848802933650138
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -3964,10 +3969,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 5,
+        "k": 40,
         "n": 40,
-        "lo": 0.04185962613861671,
-        "hi": 0.2680329173617204
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4008,10 +4013,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4052,10 +4057,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4084,10 +4089,10 @@
         "hi": 0.08809730287880237
        },
        "leverage_ratio": {
-        "k": 39,
+        "k": 40,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "val_return_4q_lag": {
         "k": 0,
@@ -4096,10 +4101,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4123,13 +4128,13 @@
     "4.0": {
      "feasible": true,
      "n_worlds": 40,
-     "mean_r2": 0.9013961129596544,
+     "mean_r2": 0.9364893140975763,
      "mean_inclusion": {
-      "gross_saving_gdp": 0.9960000000000001,
-      "net_fin_worth_gdp": 0.21749999999999997,
-      "leverage_ratio": 0.9984999999999999,
-      "val_return_4q_lag": 0.0015,
-      "inv_spread": 0.5900000000000001,
+      "gross_saving_gdp": 0.998,
+      "net_fin_worth_gdp": 0.0035000000000000005,
+      "leverage_ratio": 0.998,
+      "val_return_4q_lag": 0.0,
+      "inv_spread": 1.0,
       "pair_mass": 0.0,
       "gravity": 0.0
      },
@@ -4139,7 +4144,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.525,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -4148,7 +4153,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.125,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -4157,16 +4162,16 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
       "0.9": {
-       "gross_saving_gdp": 0.975,
+       "gross_saving_gdp": 1.0,
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       },
@@ -4175,7 +4180,7 @@
        "net_fin_worth_gdp": 0.0,
        "leverage_ratio": 1.0,
        "val_return_4q_lag": 0.0,
-       "inv_spread": 0.0,
+       "inv_spread": 1.0,
        "pair_mass": 0.0,
        "gravity": 0.0
       }
@@ -4207,10 +4212,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 21,
+        "k": 40,
         "n": 40,
-        "lo": 0.3612801352640621,
-        "hi": 0.6848802933650138
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4251,10 +4256,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 5,
+        "k": 40,
         "n": 40,
-        "lo": 0.04185962613861671,
-        "hi": 0.2680329173617204
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4295,10 +4300,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4315,10 +4320,10 @@
       },
       "0.9": {
        "gross_saving_gdp": {
-        "k": 39,
+        "k": 40,
         "n": 40,
-        "lo": 0.8684141415172343,
-        "hi": 0.9993672550679505
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "net_fin_worth_gdp": {
         "k": 0,
@@ -4339,10 +4344,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4383,10 +4388,10 @@
         "hi": 0.08809730287880237
        },
        "inv_spread": {
-        "k": 0,
+        "k": 40,
         "n": 40,
-        "lo": 0.0,
-        "hi": 0.08809730287880237
+        "lo": 0.9119026971211976,
+        "hi": 1.0
        },
        "pair_mass": {
         "k": 0,
@@ -4410,30 +4415,30 @@
    },
    "infeasible_snrs": [],
    "pooled_null_false_selection": {
-    "0.6": 0.0025,
-    "0.7": 0.00125,
-    "0.8": 0.00125,
+    "0.6": 0.00375,
+    "0.7": 0.0025,
+    "0.8": 0.0025,
     "0.9": 0.00125,
     "0.95": 0.0
    },
    "pooled_null_false_selection_ci95": {
     "0.6": {
+     "k": 3,
+     "n": 800,
+     "lo": 0.0007740088060229361,
+     "hi": 0.010919650879743965
+    },
+    "0.7": {
      "k": 2,
      "n": 800,
      "lo": 0.00030290512152391936,
      "hi": 0.009001418005072126
     },
-    "0.7": {
-     "k": 1,
-     "n": 800,
-     "lo": 3.1646759211112884e-05,
-     "hi": 0.006944687132371426
-    },
     "0.8": {
-     "k": 1,
+     "k": 2,
      "n": 800,
-     "lo": 3.1646759211112884e-05,
-     "hi": 0.006944687132371426
+     "lo": 0.00030290512152391936,
+     "hi": 0.009001418005072126
     },
     "0.9": {
      "k": 1,
@@ -4449,42 +4454,42 @@
     }
    },
    "pooled_active_recovery": {
-    "0.6": 0.7883333333333333,
-    "0.7": 0.6883333333333334,
-    "0.8": 0.6583333333333333,
-    "0.9": 0.6483333333333333,
-    "0.95": 0.6366666666666667
+    "0.6": 0.9966666666666667,
+    "0.7": 0.995,
+    "0.8": 0.99,
+    "0.9": 0.9733333333333334,
+    "0.95": 0.945
    },
    "pooled_active_recovery_ci95": {
     "0.6": {
-     "k": 473,
+     "k": 598,
      "n": 600,
-     "lo": 0.7534331719395938,
-     "hi": 0.820365970282434
+     "lo": 0.9880111660413475,
+     "hi": 0.9995960626395574
     },
     "0.7": {
-     "k": 413,
+     "k": 597,
      "n": 600,
-     "lo": 0.6495780861999817,
-     "hi": 0.7252225895554743
+     "lo": 0.9854579578604367,
+     "hi": 0.9989676904830049
     },
     "0.8": {
-     "k": 395,
+     "k": 594,
      "n": 600,
-     "lo": 0.6188433649620146,
-     "hi": 0.6962555816924572
+     "lo": 0.9783620442905984,
+     "hi": 0.9963215835543477
     },
     "0.9": {
-     "k": 389,
+     "k": 584,
      "n": 600,
-     "lo": 0.608636294750385,
-     "hi": 0.6865619386864008
+     "lo": 0.9570555231544781,
+     "hi": 0.9846825606659874
     },
     "0.95": {
-     "k": 382,
+     "k": 567,
      "n": 600,
-     "lo": 0.5967511086184658,
-     "hi": 0.6752295532269232
+     "lo": 0.9236235234824541,
+     "hi": 0.9618417498704462
     }
    },
    "pooled_note": "pooled over contenders x worlds x SNRs; the SNR cells share their world draws (common random numbers), so the pooled interval treats dependent trials as independent",
@@ -5660,8 +5665,8 @@
     "0.0": {
      "n_worlds": 20,
      "mean_inclusion": {
-      "gross_turnover_vol": 0.10200000000000001,
-      "val_return_4q_vol": 0.0
+      "gross_turnover_vol": 0.037,
+      "val_return_4q_vol": 0.08499999999999999
      },
      "selection_rate": {
       "gross_turnover_vol": 0.0,
@@ -5685,19 +5690,19 @@
     "0.8": {
      "n_worlds": 20,
      "mean_inclusion": {
-      "gross_turnover_vol": 0.9289999999999999,
-      "val_return_4q_vol": 0.0
+      "gross_turnover_vol": 1.0,
+      "val_return_4q_vol": 0.08600000000000001
      },
      "selection_rate": {
-      "gross_turnover_vol": 0.9,
+      "gross_turnover_vol": 1.0,
       "val_return_4q_vol": 0.0
      },
      "selection_ci95": {
       "gross_turnover_vol": {
-       "k": 18,
+       "k": 20,
        "n": 20,
-       "lo": 0.6830172859809177,
-       "hi": 0.9876514728297052
+       "lo": 0.8315665290169146,
+       "hi": 1.0
       },
       "val_return_4q_vol": {
        "k": 0,
@@ -5710,11 +5715,11 @@
    }
   },
   "seconds": {
-   "rung1": 1179.9995926400006,
-   "rung2_calibration": 390.59479902101157,
-   "rung2_evaluation": 761.8367195220053,
-   "rung3": 199.19804389600176,
-   "temperature": 4.626048320991686
+   "rung1": 821.6821802969935,
+   "rung2_calibration": 280.76098198100226,
+   "rung2_evaluation": 740.4407808020042,
+   "rung3": 171.87639109999873,
+   "temperature": 5.5369866649998585
   },
   "status": "run",
   "feasible_snrs": [
@@ -5989,8 +5994,8 @@
    ],
    "mmd_bandwidth": 7.06927616442273,
    "mmd_quantile": 0.95,
-   "seconds": 2060.2193799800007,
-   "mean_run_seconds": 222.4582950653599
+   "seconds": 2043.8070319560065,
+   "mean_run_seconds": 220.6777886989714
   }
  },
  "stage0b": {
@@ -6211,9 +6216,14 @@
    "what": "rung-1 penalty rule: paired one-SE (SE of each cell's fold-wise loss difference to the best cell) instead of the unpaired one-SE (sd of the best cell's fold losses); selection_v1 (unpaired one-SE): (l1_phi 1.0, l1_c 0.2), empty rung-1 fit; 63/63 cells in band, kept and reported beside the paired choice",
    "why": "owner decision of 15 Dec 2026 (ruling R39), made after seeing the stage0a-2 result: the unpaired band held every cell of the grid (the 1953-63 fold's MSE 1.15 against 0.14-0.52 inflated the between-fold sd), so the choice was set by the grid's extent and gave the empty rung-1 fit; the chosen cell was 4.3 paired SEs worse than the best",
    "seen_before_change": "stage0a-2 frozen config and its review: selection (1.0, 0.2) with 63/63 cells in band, best cell (0.02, 0.01), the l1_phi 0.5 and 1.0 rows identical, the empty fit, every sweep rate"
+  },
+  {
+   "what": "rung-1 plateau tie-break: among the in-band cells whose real CV fit is identical to the paired rule's simplest cell (same active terms in every fold, fold losses equal within rtol 1e-9), the smallest l1_c, then the smallest l1_phi; selection_v2 (paired one-SE, simplest tie-break): (l1_phi 0.05, l1_c 0.2), kept and reported beside it. Real fits' active contenders are no longer recorded (emptiness and term counts only)",
+   "why": "owner decision of 15 Dec 2026 (ruling R40), made after seeing the stage0a-3 result: at l1_phi 0.05 the cells l1_c 0.01-0.2 give the same real CV fit (fold losses equal to 1e-15, no conductance term in any fold), so the simplest tie-break took the grid's top, where the planted conductance has no power (inv_spread 0/40 at every SNR). Disclosed (review I-2): R39 was decided knowing the stage0a-2 real fit was empty, and R40 after the committed stage0a-3 config had recorded which contenders the real full-sample rung-1 fit selects; both rule changes are therefore post hoc with respect to the real selections. That record stays in git history (commit 6ce245c)",
+   "seen_before_change": "stage0a-3 frozen config and its review: selection (0.05, 0.2), band 21/63, the real fit's active contenders, the l1_c plateau, every sweep rate"
   }
  ],
- "seconds": 4655.176684386999,
+ "seconds": 4100.561131374998,
  "non_finite_values": [],
- "checksum": "sha256:2790f980f91f9698ed51898b2ce9d5f4c16120baefa07b2d9fcfe20e28ca9862"
+ "checksum": "sha256:02be94e6d909ff1d0c137c3d132b0d2da34693d3e6767baec6b88cba4cbd218c"
 }
