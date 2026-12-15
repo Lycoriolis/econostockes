@@ -114,17 +114,21 @@ def model_choice_run(task) -> dict:
             "scores": scores, "seconds": time.perf_counter() - start}
 
 
-def run_tasks(fn, tasks, workers: int, log=None) -> list:
-    """fn over tasks in order, in `workers` processes when more than one."""
+def run_tasks(fn, tasks, workers: int, log=None, initializer=None, initargs=()) -> list:
+    """fn over tasks in order, in `workers` processes when more than one; `initializer(*initargs)`
+    runs once in every process that runs tasks (this one when workers is 1)."""
     started = time.perf_counter()
     out = []
     if workers > 1:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with ProcessPoolExecutor(max_workers=workers, initializer=initializer,
+                                 initargs=initargs) as pool:
             for i, res in enumerate(pool.map(fn, tasks)):
                 out.append(res)
                 if log:
                     log(f"  {i + 1}/{len(tasks)} done ({time.perf_counter() - started:.0f} s)")
     else:
+        if initializer is not None:
+            initializer(*initargs)
         for i, task in enumerate(tasks):
             out.append(fn(task))
             if log:

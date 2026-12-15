@@ -2,8 +2,11 @@
 Stage 0; rulings R8, R35). Grids, seeds, replicate counts and rules: `stage0_design`.
 
 Order: (B) the real fit-window cross-validation (penalties, block length, exogenous order,
-VARX, DMDc) and the real-structure constants (within-sector variance of J, size and
-autocorrelation of the Z.1 discrepancy, residual colour) -> the go/no-go gate -> (A) the
+VARX, DMDc), the check that the rung-1 fit ignores the slack's all-ones share, the grid edges,
+and the real-structure constants (within-sector variance of J and of its 1-perp part, size and
+autocorrelation of the slack, the 1-perp residuals the synthetic noise is bootstrapped from)
+-> the go/no-go gates (gate_v1, independent sector errors, reported; the deciding gate, the
+slack is a node) -> (A) the
 synthetic sweeps on real-structure worlds at the frozen penalties and block length (rung 1 ->
 inclusion threshold; rung 2 null -> min_gain -> rates; rung 3 -> tau_min(SNR); temperature) ->
 the model-choice study (confusion of M1/M2/M3, MMD power). Stage 0b is written as "pending".
@@ -19,7 +22,7 @@ from econostockes.discovery import stage0_design as design
 from econostockes.discovery.contenders import build_contender_tensors
 from econostockes.discovery.fit import MEM_TAUS
 from econostockes.discovery.panel import ERAS, FIT_END, FIT_START, load_discovery_panel
-from econostockes.discovery.stage0_choice import calibration, study
+from econostockes.discovery.stage0_choice import calibration, run_tasks, study
 from econostockes.discovery.stage0_config import (
     finalise,
     git_state,
@@ -31,6 +34,8 @@ from econostockes.discovery.stage0_cv import (
     block_length,
     dmdc_cv,
     exogenous_order,
+    grid_edges,
+    ones_invariance,
     rolling_origins,
     rung1_cv,
     standardisation,
@@ -39,7 +44,9 @@ from econostockes.discovery.stage0_cv import (
 from econostockes.discovery.stage0_models import MODELS
 from econostockes.discovery import stage0_power as power
 from econostockes.discovery.stage0_worlds import (
+    P_PROJ,
     RealStructure,
+    gate_v2,
     go_no_go,
     lag1_autocorr,
     within_var,
@@ -55,7 +62,8 @@ def _plan(quick: bool) -> dict:
     return {"snr": q["snr"] if quick else design.SNR_GRID,
             "tau": q["tau"] if quick else design.TAU_GRID,
             "rung2_snrs": q["rung2_snrs"] if quick else design.RUNG2_SNRS,
-            "lambda_grid": q["lambda_grid"] if quick else design.LAMBDA_GRID,
+            "l1_phi_grid": q["l1_phi_grid"] if quick else design.L1_PHI_GRID,
+            "l1_c_grid": q["l1_c_grid"] if quick else design.L1_C_GRID,
             "varx_lag_sets": q["varx_lag_sets"] if quick else design.VARX_LAG_SETS,
             "varx_gammas": q["varx_gammas"] if quick else design.VARX_GAMMAS,
             "varx_origin_step": q["varx_origin_step"] if quick else design.VARX_CV_ORIGIN_STEP,
@@ -76,12 +84,15 @@ def real_part(plan: dict, log) -> tuple[dict, RealStructure, dict]:
     panel = load_discovery_panel(FIT_END, allow_holdout=False)
     cs = build_contender_tensors(panel)
     log("CV of the rung-1 penalties")
-    cv1, residuals = rung1_cv(panel, cs, grid=plan["lambda_grid"], n_folds=design.CV_FOLDS)
+    cv1, raw_residuals, residuals = rung1_cv(panel, cs, phi_grid=plan["l1_phi_grid"],
+                                             c_grid=plan["l1_c_grid"], n_folds=design.CV_FOLDS)
     blocks = block_length(residuals)
-    slack = panel.J[:, 8]
-    structure = RealStructure(panel=panel, contenders=cs, var_J=within_var(panel.J[:, :8]),
+    J8, slack = panel.J[:, :8], panel.J[:, 8]
+    structure = RealStructure(panel=panel, contenders=cs, var_J=within_var(J8),
+                              var_perp=within_var(J8 @ P_PROJ),
                               var_discrepancy=float(np.var(slack)),
                               discrepancy_ar1=lag1_autocorr(slack[:, None]),
+                              residuals=residuals, block_len=blocks["block_len"],
                               residual_ar1=lag1_autocorr(residuals))
     exog = exogenous_order(panel, design.EXOG_P_GRID)
     log("VARX CV")
@@ -93,19 +104,33 @@ def real_part(plan: dict, log) -> tuple[dict, RealStructure, dict]:
     log("DMDc CV")
     dmdc = dmdc_cv(panel, delays=plan["dmdc_delays"], ranks=plan["dmdc_ranks"],
                    origin_start=design.DMDC_CV_ORIGIN_START)
-    cv = {"rung1": cv1, "block_length": {**blocks, "residual_ar1": structure.residual_ar1},
-          "exogenous": exog, "varx": varx, "dmdc": dmdc,
-          "seconds": time.perf_counter() - t0}
-    real = {"var_J": structure.var_J, "var_discrepancy": structure.var_discrepancy,
+    chosen = cv1["chosen"]
+    cv = {"rung1": cv1,
+          "block_length": {**blocks, "on": "1-perp residuals",
+                           "residual_ar1": structure.residual_ar1,
+                           "raw_residuals": {**block_length(raw_residuals),
+                                             "residual_ar1": lag1_autocorr(raw_residuals)}},
+          "ones_invariance": ones_invariance(panel, cs, l1_phi=chosen["l1_phi"],
+                                             l1_c=chosen["l1_c"]),
+          "exogenous": exog, "varx": varx, "dmdc": dmdc}
+    cv["at_grid_edge"] = grid_edges(cv)
+    cv["seconds"] = time.perf_counter() - t0
+    real = {"var_J": structure.var_J, "var_perp": structure.var_perp,
+            "var_discrepancy": structure.var_discrepancy,
+            "slack_share_var_per_sector": structure.var_discrepancy / 64,
             "discrepancy_ar1": structure.discrepancy_ar1, "residual_ar1": structure.residual_ar1,
+            "residual_within_var": within_var(residuals),
             "units": "J / Y_t (quarterly amounts / 4-quarter GDP); variances within sector, "
-                     "pooled over the 8 sectors; discrepancy = slack J_9"}
+                     "pooled over the 8 sectors; discrepancy = slack J_9; var_perp = the same "
+                     "for the 1-perp projection of J (= var_J - var_discrepancy / 64)"}
     return cv, structure, real
 
 
-def feasible_snrs(structure: RealStructure, snrs) -> tuple[list, list]:
-    disc = structure.var_discrepancy / 8
-    ok = [s for s in snrs if structure.var_J / (1 + s) >= disc]
+def feasible_snrs(structure: RealStructure, snrs, discrepancy_perp_var: float = 0.0
+                  ) -> tuple[list, list]:
+    """SNRs whose 1-perp residual budget covers the discrepancy's 1-perp variance (0 when the
+    slack is a node, so every SNR)."""
+    ok = [s for s in snrs if structure.var_perp / (1 + s) >= discrepancy_perp_var]
     return ok, [s for s in snrs if s not in ok]
 
 
@@ -121,14 +146,8 @@ def synthetic_part(structure: RealStructure, plan: dict, cv: dict, workers: int,
     def sweep(name, fn, tasks):
         log(f"{name}: {len(tasks)} units")
         t0 = time.perf_counter()
-        power.init_worker(structure)
-        if workers > 1:
-            from concurrent.futures import ProcessPoolExecutor
-            with ProcessPoolExecutor(max_workers=workers, initializer=power.init_worker,
-                                     initargs=(structure,)) as pool:
-                res = list(pool.map(fn, tasks))
-        else:
-            res = [fn(t) for t in tasks]
+        res = run_tasks(fn, tasks, workers, initializer=power.init_worker,
+                        initargs=(structure,))
         seconds[name] = time.perf_counter() - t0
         raw[name] = res
         log(f"{name}: {seconds[name]:.0f} s")
@@ -234,7 +253,8 @@ def pre_declared(plan: dict) -> dict:
                             "baseline_share": design.BASELINE_SHARE, "nulls": list(design.NULLS),
                             "alpha_sd": design.ALPHA_SD},
             "grids": {"snr": list(plan["snr"]), "tau": list(plan["tau"]),
-                      "rung2_snrs": list(plan["rung2_snrs"]), "lambda": list(plan["lambda_grid"]),
+                      "rung2_snrs": list(plan["rung2_snrs"]),
+                      "l1_phi": list(plan["l1_phi_grid"]), "l1_c": list(plan["l1_c_grid"]),
                       "inclusion": list(design.INCLUSION_GRID),
                       "varx_lag_sets": [list(x) for x in plan["varx_lag_sets"]],
                       "varx_gammas": list(plan["varx_gammas"]),
@@ -245,6 +265,7 @@ def pre_declared(plan: dict) -> dict:
             "n_bags_synthetic": plan["n_bags"], "abc": dict(plan["abc"]),
             "pilot_per_model": plan["pilot_per_model"],
             "predictive_draws": plan["predictive_draws"],
+            "residual_noise": design.RESIDUAL_NOISE,
             "effect_size_snr": design.EFFECT_SIZE_SNR, "target_power": design.TARGET_POWER,
             "min_gain_quantile": design.MIN_GAIN_QUANTILE}
 
@@ -261,9 +282,11 @@ def run_stage0(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=prin
     sha, dirty = git_state()
     plan = _plan(quick)
     cv, structure, real = real_part(plan, log)
-    gate = go_no_go(var_J=structure.var_J, var_discrepancy=structure.var_discrepancy,
-                    effect_size_snr=design.EFFECT_SIZE_SNR)
-    log(f"go/no-go: {gate['verdict']} (margin {gate['margin']:.3f})")
+    gate1 = go_no_go(var_J=structure.var_J, var_discrepancy=structure.var_discrepancy,
+                     effect_size_snr=design.EFFECT_SIZE_SNR)
+    gate = gate_v2(var_perp=structure.var_perp, effect_size_snr=design.EFFECT_SIZE_SNR)
+    log(f"gate_v1 (independent sector errors, reported): {gate1['verdict']} "
+        f"(margin {gate1['margin']:.3f}); go/no-go (slack is a node): {gate['verdict']}")
     if gate["verdict"] == "no-go" and not continue_after_no_go:
         snrs, infeasible = feasible_snrs(structure, plan["snr"])
         synthetic, raw, choice_runs = {
@@ -282,6 +305,7 @@ def run_stage0(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=prin
            "eras": [list(e) for e in ERAS], "holdout": dict(HOLDOUT),
            "standardisation": standardisation(structure.contenders), "real_structure": real,
            "thresholds": thresholds(cv, synthetic, gate), "cv": cv, "go_no_go": gate,
+           "gate_v1": gate1,
            "stage0a": synthetic, "stage0b": pending_section(), "pre_declared": pre_declared(plan),
            "replicate_reductions": list(design.REPLICATE_REDUCTIONS),
            "post_hoc_changes": list(design.POST_HOC_CHANGES),

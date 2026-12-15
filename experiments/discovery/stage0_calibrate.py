@@ -5,7 +5,8 @@
     uv run python -m experiments.discovery.stage0_calibrate --quick --out /tmp/stage0
 
 Logic in econostockes.discovery.stage0 (pre-declared grids and seeds: stage0_design). The
-full run writes results/discovery/frozen_config.json and stage0_report.json; --quick (tests)
+full run writes results/discovery/frozen_config.json and stage0_report.json, the pilot
+results/discovery/stage0_pilot.json (all under the repository root); --quick (tests)
 writes to --out only. A "no-go" gate stops the run after the real fit-window part unless
 --continue-after-no-go is given.
 """
@@ -19,11 +20,11 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYO
     os.environ.setdefault(_var, "1")
 
 from econostockes.discovery.stage0 import run_stage0  # noqa: E402
-from econostockes.discovery.stage0_config import jsonable, write_json  # noqa: E402
+from econostockes.discovery.stage0_config import ROOT, jsonable, write_json  # noqa: E402
 
 from experiments.common import log  # noqa: E402
 
-RESULTS = pathlib.Path("results") / "discovery"
+RESULTS = ROOT / "results" / "discovery"
 
 
 def main() -> None:

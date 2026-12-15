@@ -38,6 +38,7 @@ from econostockes.discovery.spectral import (
     spectral_report,
     surrogate_operator_test,
 )
+from econostockes.discovery import stage0_models
 from econostockes.discovery.summaries import flow_summaries, relaxation_times, summary_names
 
 N = 8
@@ -73,8 +74,8 @@ def rewired(conductance, rng):
     return c + c.T
 
 
-X_PATH = ar1(np.random.default_rng(1001), (T + 1, N), 0.9)      # one shared exogenous contender
-ALPHA = np.linspace(-0.5, 0.5, N)
+X_PATH = stage0_models.X_PATH      # one shared exogenous contender
+ALPHA = stage0_models.ALPHA
 
 
 def fluid_inflows(seed, *, conductance, kappa=-0.2, temperature=0.05, batch=1):
@@ -575,48 +576,10 @@ def test_gaussian_log_score_is_the_synthetic_likelihood():
 
 # --- Stage 4 gate on synthetic data: fluidnet M1 against VARX M3 --------------------------------
 
-P_PROJ = np.eye(N) - 1.0 / N
-
-
-def m1_simulate(theta, rng):
-    """M1: fluidnet Darcy on a fixed weighted K8 with kappa*rho feedback and edge noise.
-    theta = (kappa, log10 temperature)."""
-    n = len(theta)
-    if n == 0:
-        return np.empty((0, T, N))
-    seed = int(rng.integers(2**63))
-    _, inflows, _ = fluidnet.simulate_batch(
-        np.zeros(N), np.zeros((T, N)), np.full(T, G),
-        np.ascontiguousarray(np.broadcast_to(M1_CONDUCTANCE, (T, N, N))), ALPHA,
-        kappa=np.ascontiguousarray(theta[:, 0]), x_phi=np.ascontiguousarray(X_PATH[1:, :, None]),
-        beta=np.array([1.0]),
-        temperature=np.ascontiguousarray(np.broadcast_to(10.0 ** theta[:, 1, None, None], (n, T, N))),
-        substeps=1, seed=seed, batch=n)
-    return inflows
-
-
-def m3_simulate(theta, rng):
-    """M3: VARX(1) J_t = a J_t-1 + d P x_t + P e_t, e ~ N(0, I); P removes the sector mean, so
-    both models conserve the sector sum. theta = (a, d)."""
-    n = len(theta)
-    a, d = theta[:, 0, None], theta[:, 1, None]
-    x = X_PATH[1:]
-    J = np.empty((n, T, N))
-    prev = np.zeros((n, N))
-    for t in range(T):
-        prev = a * prev + d * (x[t] @ P_PROJ) + rng.normal(size=(n, N)) @ P_PROJ
-        J[:, t] = prev
-    return J
-
-
-rng_c = np.random.default_rng(2024)
-_c = rng_c.uniform(0.2, 1.0, size=(N, N))
-M1_CONDUCTANCE = 0.3 * np.triu(_c, 1) + 0.3 * np.triu(_c, 1).T
-
-M1 = SimulatorModel("M1", Prior(("kappa", "log10_temperature"),
-                                (stats.uniform(-0.6, 0.6), stats.uniform(-2.0, 2.0))), m1_simulate)
-M3 = SimulatorModel("M3", Prior(("a", "d"), (stats.uniform(-0.5, 1.45), stats.uniform(0.0, 2.0))),
-                    m3_simulate)
+# The worlds live in econostockes.discovery.stage0_models (Stage 0's model-choice study reuses
+# them): this test's M1 is its M2 (Darcy, kappa rho, edge noise), this test's M3 its M3 (VARX).
+M1 = SimulatorModel("M1", stage0_models.M2.prior, stage0_models.m2_simulate)
+M3 = stage0_models.M3
 # Model choice runs until the acceptance rate falls below 0.5 % (at most 16 generations).
 # Disclosed: the first version stopped after a fixed 6 generations, chosen beforehand; it gave
 # P(true) = 0.771 (M1 data) and 0.566 (M3 data), with the final tolerance still near the typical

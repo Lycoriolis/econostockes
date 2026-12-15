@@ -18,6 +18,7 @@ from scipy import stats
 
 from econostockes.discovery import stage0_design as design
 from econostockes.discovery.compare import Prior, SimulatorModel
+from econostockes.discovery.stage0_worlds import ar1_series
 
 N = 8
 T = 246
@@ -25,15 +26,7 @@ G = 0.015
 P_PROJ = np.eye(N) - 1.0 / N
 
 
-def _ar1(rng, shape, phi, sd=1.0):
-    x = np.empty(shape)
-    x[0] = rng.normal(scale=sd, size=shape[1:])
-    for t in range(1, shape[0]):
-        x[t] = phi * x[t - 1] + rng.normal(scale=sd * np.sqrt(1 - phi**2), size=shape[1:])
-    return x
-
-
-X_PATH = _ar1(np.random.default_rng(1001), (T + 1, N), 0.9)
+X_PATH = ar1_series(np.random.default_rng(1001), (T + 1, N), 0.9)
 ALPHA = np.linspace(-0.5, 0.5, N)
 _c = np.random.default_rng(2024).uniform(0.2, 1.0, size=(N, N))
 CONDUCTANCE = 0.3 * np.triu(_c, 1) + 0.3 * np.triu(_c, 1).T

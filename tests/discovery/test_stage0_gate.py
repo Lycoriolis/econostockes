@@ -17,8 +17,21 @@ from econostockes.discovery.fit import ContenderEvidence, RungFit, identify_role
 from econostockes.discovery.nulls import DETRENDS
 from econostockes.discovery.panel import RAW, DiscoveryPanel, quarter_index, quarter_label
 from econostockes.discovery.stage0_config import checksum, finalise, holdout_mentions, verify_checksum
-from econostockes.discovery.stage0_cv import politis_white_block_length
-from econostockes.discovery.stage0_worlds import RealStructure, go_no_go, synthetic_world
+from econostockes.discovery.stage0_cv import (
+    grid_edges,
+    ones_invariance,
+    politis_white_block_length,
+)
+from econostockes.discovery.stage0_worlds import (
+    P_PROJ,
+    RealStructure,
+    ar1_series,
+    gate_v2,
+    go_no_go,
+    lag1_autocorr,
+    synthetic_world,
+    within_var,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FROZEN = ROOT / "results" / "discovery" / "frozen_config.json"
@@ -34,7 +47,7 @@ HAVE_DATA = (RAW / "z1").exists()
 
 def assert_valid_config(cfg: dict) -> None:
     for key in ("config_version", "git_sha", "git_dirty", "checksum", "fit_window", "eras",
-                "holdout", "standardisation", "thresholds", "cv", "go_no_go", "stage0a",
+                "holdout", "standardisation", "thresholds", "cv", "go_no_go", "gate_v1", "stage0a",
                 "stage0b", "pre_declared", "post_hoc_changes", "replicate_reductions"):
         assert key in cfg, key
     assert re.fullmatch(r"[0-9a-f]{40}", cfg["git_sha"])
@@ -80,10 +93,20 @@ def assert_valid_config(cfg: dict) -> None:
     assert cv["exogenous"]["p"] >= 1
     d, r = cv["dmdc"]["chosen"]["delays"], cv["dmdc"]["chosen"]["rank"]
     assert d >= 1 and (r is None or 1 <= r < 7 * d)
+    assert isinstance(cv["at_grid_edge"], list)
+    for edge in cv["at_grid_edge"]:
+        assert set(edge) == {"setting", "value", "grid", "edge"}
+        assert edge["edge"] in ("lower", "upper")
+    inv = cv["ones_invariance"]
+    assert inv["max_abs_coefficient_difference"] < 1e-8
+    assert inv["max_abs_fitted_difference"] < 1e-8
+    assert 0 < inv["scale_ratio_perp_to_raw"] <= 1
 
+    v1 = cfg["gate_v1"]
+    assert v1["verdict"] in ("go", "no-go") and v1["margin"] > 0
     gate = cfg["go_no_go"]
-    assert gate["verdict"] in ("go", "no-go")
-    assert gate["margin"] > 0 and gate["effect_size_snr"] > 0
+    assert gate["verdict"] == "go" and gate["discrepancy_perp_var"] == 0.0
+    assert gate["margin"] is None and gate["effect_size_snr"] > 0
 
     assert s0a["status"] in ("run", "stopped at no-go")
     assert (s0a["status"] == "stopped at no-go") == (gate["verdict"] == "no-go"
@@ -109,6 +132,13 @@ def test_the_committed_frozen_config_passes_the_gate():
     cfg = json.loads(FROZEN.read_text())
     assert_valid_config(cfg)
     assert cfg["mode"] == "full"
+    assert cfg["git_dirty"] is False
+    assert cfg["config_version"] == design.CONFIG_VERSION
+    real = cfg["real_structure"]
+    assert cfg["gate_v1"] == go_no_go(var_J=real["var_J"], var_discrepancy=real["var_discrepancy"],
+                                      effect_size_snr=design.EFFECT_SIZE_SNR)
+    assert cfg["go_no_go"] == gate_v2(var_perp=real["var_perp"],
+                                      effect_size_snr=design.EFFECT_SIZE_SNR)
 
 
 def test_checksum_covers_every_value_but_itself():
@@ -142,25 +172,26 @@ def test_go_no_go_compares_the_effect_size_signal_with_the_per_sector_discrepanc
     assert go_no_go(var_J=1.0, var_discrepancy=2.0, effect_size_snr=0.25)["verdict"] == "no-go"
 
 
-def ar1(rng, n, phi):
-    x = np.empty(n)
-    x[0] = rng.normal()
-    for t in range(1, n):
-        x[t] = phi * x[t - 1] + rng.normal() * np.sqrt(1 - phi**2)
-    return x
+def test_gate_v2_passes_by_construction_and_leaves_detectability_to_the_sweeps():
+    gate = gate_v2(var_perp=1.0, effect_size_snr=0.25)
+    assert gate["verdict"] == "go"
+    assert gate["signal_var"] == pytest.approx(0.2)
+    assert gate["discrepancy_perp_var"] == 0.0
+    assert gate["margin"] is None
+    assert "power sweeps" in gate["detectability"]
 
 
 def test_politis_white_block_length_grows_with_persistence():
     rng = np.random.default_rng(3)
     white = [politis_white_block_length(rng.normal(size=246)) for _ in range(5)]
-    red = [politis_white_block_length(ar1(rng, 246, 0.9)) for _ in range(5)]
+    red = [politis_white_block_length(ar1_series(rng, (246,), 0.9, 1.0)) for _ in range(5)]
     print("PW white", np.round(white, 2), "AR(0.9)", np.round(red, 2))
     assert max(white) < 3
     assert min(red) > 8
     assert max(red) <= np.ceil(min(3 * np.sqrt(246), 246 / 3))
 
 
-def fake_structure(seed=0, T=246, var_discrepancy=2e-6):
+def fake_structure(seed=0, T=246, var_discrepancy=2e-6, residual_phi=0.9, block_len=20):
     """A real-structure stand-in built from random series (no Z.1 data needed)."""
     rng = np.random.default_rng(seed)
     quarters = [quarter_label(quarter_index("1953Q3") + k) for k in range(T)]
@@ -194,8 +225,11 @@ def fake_structure(seed=0, T=246, var_discrepancy=2e-6):
                       stats=FitStandardization(means=dict.fromkeys(std, 0.0),
                                                stds=dict.fromkeys(std, 1.0)),
                       weights=OFF.astype(float))
-    return RealStructure(panel=panel, contenders=cs, var_J=1e-5, var_discrepancy=var_discrepancy,
-                         discrepancy_ar1=0.3, residual_ar1=0.4)
+    residuals = ar1_series(rng, (T - 5, N), residual_phi, 1e-3) @ P_PROJ
+    return RealStructure(panel=panel, contenders=cs, var_J=1e-5 + var_discrepancy / 64,
+                         var_perp=1e-5, var_discrepancy=var_discrepancy, discrepancy_ar1=0.3,
+                         residuals=residuals, block_len=block_len,
+                         residual_ar1=lag1_autocorr(residuals))
 
 
 def test_synthetic_world_has_the_real_structure_and_the_requested_snr():
@@ -203,18 +237,31 @@ def test_synthetic_world_has_the_real_structure_and_the_requested_snr():
     world = synthetic_world(st, seed=5, snr=1.0)
     info, panel, cs = world.info, world.panel, world.contenders
     assert info["feasible"]
-    assert info["signal_var"] == pytest.approx(st.var_J / 2, rel=1e-9)
-    assert info["discrepancy_var_per_sector"] == pytest.approx(st.var_discrepancy / N)
-    assert info["residual_var"] == pytest.approx(st.var_J / 2 - st.var_discrepancy / N)
-    J8 = panel.J[:, :N]
+    assert info["signal_var"] == pytest.approx(st.var_perp / 2, rel=1e-9)
+    assert info["residual_var"] == pytest.approx(st.var_perp / 2)
+    assert info["slack_share_var_per_sector"] == pytest.approx(st.var_discrepancy / N**2)
+    J8, slack = panel.J[:, :N], panel.J[:, N]
     clean = world.truth["clean"]
+    np.testing.assert_allclose(clean.sum(axis=1), 0.0, atol=1e-12)
     noise = J8 - clean
-    realised = noise.var(axis=0).mean()
-    print("noise var realised / target:", realised / info["noise_var"],
-          "slack var / target:", panel.J[:, N].var() / st.var_discrepancy)
-    assert 0.7 < realised / info["noise_var"] < 1.3
-    assert 0.5 < panel.J[:, N].var() / st.var_discrepancy < 1.6
+    # the slack enters along the all-ones direction only: every sector carries -J_9 / 8 ...
+    np.testing.assert_allclose(noise.mean(axis=1), -slack / N, atol=1e-15)
+    # ... and the 1-perp part of the noise is the residual alone
+    perp = noise @ P_PROJ
+    np.testing.assert_allclose(perp, world.truth["residual"], atol=1e-15)
+    realised = within_var(perp)
+    print("1-perp noise var realised / target:", realised / info["residual_var"],
+          "slack var / target:", slack.var() / st.var_discrepancy)
+    assert 0.6 < realised / info["residual_var"] < 1.5
+    assert 0.5 < slack.var() / st.var_discrepancy < 1.6
     np.testing.assert_allclose(panel.J.sum(axis=1), 0.0, atol=1e-15)
+    # Z.1 books the slack's exchange against the source term, so rho is unaffected by it
+    np.testing.assert_allclose(panel.S, st.panel.S - slack[:, None] / N, atol=1e-15)
+    rho, prev = np.empty_like(J8), st.panel.rho_prev[0]
+    for t in range(len(J8)):
+        prev = (1 - st.panel.g[t]) * prev - (clean[t] + perp[t]) + st.panel.S[t]
+        rho[t] = prev
+    np.testing.assert_allclose(panel.rho, rho, atol=1e-12)
     resid = panel.rho - panel.rho_prev - (-J8 + panel.S - panel.g[:, None] * panel.rho_prev)
     assert np.abs(resid).max() < 1e-12
     np.testing.assert_array_equal(panel.rho_prev[0], st.panel.rho_prev[0])
@@ -224,12 +271,46 @@ def test_synthetic_world_has_the_real_structure_and_the_requested_snr():
     np.testing.assert_array_equal(again.panel.J, panel.J)
 
 
-def test_an_snr_beyond_the_discrepancy_floor_is_flagged_infeasible():
-    st = fake_structure(var_discrepancy=8 * 0.3e-5)          # per sector 0.3 V_J
-    assert synthetic_world(st, seed=1, snr=2.0).info["feasible"] is True    # noise 0.33 V_J
-    world = synthetic_world(st, seed=1, snr=4.0)                            # noise 0.2 V_J
-    assert world.info["feasible"] is False
-    assert world.info["residual_var"] == 0.0
+def test_synthetic_residuals_keep_the_persistence_of_the_real_residuals():
+    """The block bootstrap carries the real residuals' Politis-White block length, which an
+    AR(1) with their lag-1 autocorrelation would not."""
+    st = fake_structure(residual_phi=0.9, block_len=25)
+    real_b = np.median([politis_white_block_length(st.residuals[:, i]) for i in range(N)])
+    worlds = [synthetic_world(st, seed=k, snr=1.0).truth["residual"] for k in range(4)]
+    synth_b = np.median([politis_white_block_length(w[:, i]) for w in worlds for i in range(N)])
+    print(f"PW b real {real_b:.1f}, synthetic {synth_b:.1f}")
+    assert synth_b > 0.5 * real_b
+    assert all(np.allclose(w.sum(axis=1), 0.0, atol=1e-15) for w in worlds)
+
+
+def test_every_snr_is_feasible_when_the_slack_is_a_node():
+    st = fake_structure(var_discrepancy=8 * 0.3e-5)          # gate_v1 would cap the SNR at 2.3
+    for snr in design.SNR_GRID:
+        assert synthetic_world(st, seed=1, snr=snr).info["feasible"] is True
+
+
+def test_rung1_fits_are_invariant_to_the_all_ones_component():
+    world = synthetic_world(fake_structure(), seed=2, snr=2.0)
+    inv = ones_invariance(world.panel, world.contenders, l1_phi=0.05, l1_c=0.01)
+    print(inv)
+    assert inv["max_abs_coefficient_difference"] < 1e-8
+    assert inv["max_abs_fitted_difference"] < 1e-8
+    assert 0 < inv["scale_ratio_perp_to_raw"] < 1
+    assert inv["residual_block_length_raw"]["block_len"] >= 1
+    assert inv["residual_block_length_perp"]["block_len"] >= 1
+
+
+def test_grid_edges_lists_every_chosen_value_on_the_edge_of_its_grid():
+    cv = {"rung1": {"grid_phi": [0.1, 0.2, 0.5], "grid_c": [0.001, 0.01, 0.1],
+                    "chosen": {"l1_phi": 0.5, "l1_c": 0.01}},
+          "varx": {"lag_sets": [[1], [1, 2]], "gammas": [0.5, 1.0],
+                   "chosen": {"lags": [1], "ebic_gamma": 0.5}},
+          "exogenous": {"grid": [1, 2, 4], "p": 2},
+          "dmdc": {"delays": [1, 2, 3], "ranks": [None, 4, 7, 10],
+                   "chosen": {"delays": 2, "rank": 10}}}
+    edges = {e["setting"]: e["edge"] for e in grid_edges(cv)}
+    assert edges == {"l1_phi": "upper", "varx_lags": "lower", "varx_ebic_gamma": "lower",
+                     "dmdc_rank": "upper"}
 
 
 # --- the era tie-break fix ----------------------------------------------------------------------
@@ -293,7 +374,7 @@ def test_a_quick_run_end_to_end_gives_a_config_that_passes_the_gate(tmp_path):
 def test_the_synthetic_sweeps_run_and_calibrate_on_a_feasible_structure():
     from econostockes.discovery.stage0 import _plan, synthetic_part
 
-    cv = {"rung1": {"chosen": {"l1_phi": 0.05, "l1_c": 0.05}}, "block_length": {"block_len": 8}}
+    cv = {"rung1": {"chosen": {"l1_phi": 0.05, "l1_c": 0.05}}, "block_length": {"block_len": 20}}
     out, raw = synthetic_part(fake_structure(), _plan(True), cv, 1, lambda msg: None)
     assert out["status"] == "run" and out["feasible_snrs"] == [1.0]
     assert out["rung1"]["inclusion_threshold"] in design.INCLUSION_CANDIDATES
@@ -318,6 +399,7 @@ def test_stage0b_procedure_fills_its_section_on_a_toy_bank():
     bank = BankModel("M4", flow_summaries(runs[:60]))
     out = run_stage0b([M2, M3, bank], {"M4": runs[60:]}, quick=True)
     assert out["status"] == "filled"
+    assert re.fullmatch(r"[0-9a-f]{40}", out["git_sha"]) and out["git_dirty"] in (True, False)
     assert len(out["summary_weights"]) == bank.summaries.shape[1]
     assert out["mmd_bandwidth"] > 0
     assert set(out["model_choice"]["confusion"]) == {"M2", "M3", "M4"}

@@ -14,12 +14,14 @@ Steps:
 3. bank adequacy per bank: adequate when its argmax rate as the truth is >= TARGET_POWER and
    fewer than half of all runs stopped on min_bank_hits. If a bank is not adequate the declared
    response is to enlarge it once to STAGE0B_BANK_ENLARGED rows and rerun this unchanged.
-The returned dict is the "stage0b" section of frozen_config.json (status "filled").
+The returned dict is the "stage0b" section of frozen_config.json (status "filled"), with the
+git SHA and dirty state of the code that filled it.
 """
 
 from econostockes.discovery import stage0_design as design
 from econostockes.discovery.compare import BankModel
 from econostockes.discovery.stage0_choice import calibration, study
+from econostockes.discovery.stage0_config import git_state
 
 
 def _settings(quick: bool) -> dict:
@@ -52,6 +54,7 @@ def run_stage0b(models, bank_heldout: dict, *, quick: bool = False, workers: int
     for m in models:
         if isinstance(m, BankModel) and m.name not in bank_heldout:
             raise ValueError(f"bank {m.name} needs held-out runs (not bank rows)")
+    sha, dirty = git_state()
     settings = _settings(quick)
     per_model = design.QUICK_GRIDS["pilot_per_model"] if quick else design.PILOT_PER_MODEL
     draws = design.QUICK_GRIDS["predictive_draws"] if quick else design.PREDICTIVE_DRAWS
@@ -74,6 +77,7 @@ def run_stage0b(models, bank_heldout: dict, *, quick: bool = False, workers: int
                                 "adequate": bool(rate >= design.TARGET_POWER and hit_stops < 0.5)}
     section = pending_section()
     section.update(status="filled", settings=settings, mode="quick" if quick else "full",
+                   git_sha=sha, git_dirty=dirty,
                    summary_weights=[float(w) for w in calib["weights"]],
                    mmd_bandwidth=float(calib["bandwidth"]), n_pilot=calib["n_pilot"],
                    models=[m.name for m in models],

@@ -1,8 +1,6 @@
 """Stage 0a pilot: time one unit of each sweep and extrapolate the full run (no result is kept).
 
-Each synthetic unit is timed on the real structure at SNR 1 and the mid tau of the grid; a
-world at an infeasible SNR is built all the same (flagged, residual 0), so the compute matches a
-feasible one. The model-choice unit is one full ABC run per true model. The extrapolation
+Each synthetic unit is timed on the real structure at SNR 1 and the mid tau of the grid. The model-choice unit is one full ABC run per true model. The extrapolation
 divides by the number of workers (the units are independent).
 """
 
@@ -28,7 +26,7 @@ def run_pilot(*, workers: int, log=print) -> dict:
     real_seconds = time.perf_counter() - t0
     power.init_worker(structure)
     l1_phi, l1_c = cv["rung1"]["chosen"]["l1_phi"], cv["rung1"]["chosen"]["l1_c"]
-    b = cv["block_length"]["block_len"]
+    b = structure.block_len
     reps, snr, tau = plan["replicates"], 1.0, 1.5
     unit = {
         "rung1": _timed(power.rung1_unit, (snr, 0, l1_phi, l1_c, plan["n_bags"], b)),
