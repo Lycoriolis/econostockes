@@ -120,9 +120,13 @@ def real_part(plan: dict, log) -> tuple[dict, RealStructure, dict]:
             "slack_share_var_per_sector": structure.var_discrepancy / 64,
             "discrepancy_ar1": structure.discrepancy_ar1, "residual_ar1": structure.residual_ar1,
             "residual_within_var": within_var(residuals),
+            "residual_share_of_var_perp": within_var(residuals) / structure.var_perp,
+            "chosen_fit_empty": cv1["chosen_fit"]["empty"],
             "units": "J / Y_t (quarterly amounts / 4-quarter GDP); variances within sector, "
                      "pooled over the 8 sectors; discrepancy = slack J_9; var_perp = the same "
-                     "for the 1-perp projection of J (= var_J - var_discrepancy / 64)"}
+                     "for the 1-perp projection of J (= var_J - var_discrepancy / 64); "
+                     "residual_share_of_var_perp = 1 when the chosen rung-1 fit is empty (the "
+                     "residual is then P J itself)"}
     return cv, structure, real
 
 

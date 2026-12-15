@@ -3,8 +3,9 @@
 Only cross-validation losses and residual statistics are recorded here, never the real fit's
 coefficients or inclusions (those belong to the Task 7 fit, after the freeze).
 
-- Rung-1 penalties (l1_phi, l1_c): blocked K-fold CV over contiguous quarters, one-SE rule on
-  the 1-perp loss (the raw-J loss and its choice reported beside it).
+- Rung-1 penalties (l1_phi, l1_c): blocked K-fold CV over contiguous quarters, paired one-SE
+  rule on the 1-perp loss (the raw-J loss, the unpaired selection_v1 and whether each choice's
+  full-sample fit is empty reported beside it).
 - Block length b: Politis-White automatic block length (Politis & White 2004, corrected by
   Patton, Politis & White 2009), circular/moving-block version, per sector on the 1-perp
   residuals of the full-sample rung-1 fit at the chosen penalties; b = median over sectors,
@@ -29,10 +30,8 @@ from econostockes.discovery.fit_core import assemble, select_rows, solve_bilinea
 from econostockes.discovery.forecast import rolling_forecasts
 from econostockes.discovery.panel import DiscoveryPanel
 from econostockes.discovery.spectral import fit_dmdc, project_ones_complement
+from econostockes.discovery.stage0_worlds import N, P_PROJ
 from econostockes.discovery.varx import varx_forecaster
-
-N = 8
-P_PROJ = np.eye(N) - 1.0 / N
 
 
 def standardisation(contenders: ContenderSet) -> dict:
@@ -52,18 +51,66 @@ def _predict(design_, idx, sol) -> tuple[np.ndarray, np.ndarray]:
     return y, np.tensordot(sol.theta, G, axes=1) @ sol.w
 
 
-def _one_se(table: list[dict], loss: str) -> tuple[dict, dict]:
+def one_se_choice(table: list[dict], loss: str, *, paired: bool) -> tuple[dict, dict, list]:
+    """(best cell, chosen cell, cells in the band) of the one-SE rule (`stage0_design`).
+
+    paired: c is in the band when the mean of its fold-wise differences to the best cell is at
+    most their standard error; unpaired: when its mean loss is at most the best's plus the
+    best's standard error. The chosen cell is the simplest in the band: the largest
+    l1_phi + l1_c, ties to the larger l1_phi, then the larger l1_c.
+    """
     best = min(table, key=lambda r: r[loss])
-    limit = best[loss] + best[f"{loss}_se"]
-    chosen = max((r for r in table if r[loss] <= limit),
-                 key=lambda r: (r["l1_phi"] + r["l1_c"], r["l1_phi"], r["l1_c"]))
-    return best, chosen
+    if paired:
+        ref = np.asarray(best["fold_mse" if loss == "cv_mse" else "fold_mse_raw"])
+        band = []
+        for r in table:
+            d = np.asarray(r["fold_mse" if loss == "cv_mse" else "fold_mse_raw"]) - ref
+            if d.mean() <= d.std(ddof=1) / np.sqrt(len(d)):
+                band.append(r)
+    else:
+        band = [r for r in table if r[loss] <= best[loss] + best[f"{loss}_se"]]
+    chosen = max(band, key=lambda r: (r["l1_phi"] + r["l1_c"], r["l1_phi"], r["l1_c"]))
+    return best, chosen, band
+
+
+def _active(d, sol) -> dict:
+    phi = [n for n, w in zip(d.phi_names, sol.w[d.n_alpha:]) if w != 0]
+    c = [n for n, th in zip(d.c_names, sol.theta[1:]) if th != 0]
+    return {"empty": not phi and not c, "active_phi": phi, "active_c": c}
+
+
+def active_terms(panel: DiscoveryPanel, contenders: ContenderSet, *, l1_phi: float,
+                 l1_c: float) -> dict:
+    """The potential and conductance contender terms of the full-sample rung-1 fit; "empty"
+    when there are none (alpha and the baseline conductance alone)."""
+    d = assemble(panel, contenders, list(design.PHI_NAMES), list(design.C_NAMES))
+    return _active(d, solve_bilinear(d, np.arange(len(d.quarters)), l1_phi, l1_c))
+
+
+def _plateau(table: list[dict], chosen: dict, key: str, grid) -> bool | None:
+    """Whether the chosen value, on its grid's edge, has the fold losses of the next value
+    inward (the other penalty fixed); None when it is not on an edge."""
+    grid = list(grid)
+    v = chosen[key]
+    if len(grid) < 2 or v not in (grid[0], grid[-1]):
+        return None
+    inner = grid[1] if v == grid[0] else grid[-2]
+    other = "l1_c" if key == "l1_phi" else "l1_phi"
+    row = next(r for r in table if r[key] == inner and r[other] == chosen[other])
+    return bool(np.array_equal(row["fold_mse"], chosen["fold_mse"]))
+
+
+EMPTY_NOTE = ("the chosen full-sample rung-1 fit is empty (no potential and no conductance "
+              "contender term): its residual is the 1-perp J itself, so the R37 bootstrap "
+              "resamples real P J, the inclusion-threshold calibration is vacuous (nothing in "
+              "the phi slot is ever selected at these penalties) and the ones-invariance check "
+              "compares two zero fits")
 
 
 def rung1_cv(panel: DiscoveryPanel, contenders: ContenderSet, *, phi_grid, c_grid,
              n_folds: int) -> tuple[dict, np.ndarray, np.ndarray]:
-    """CV table over phi_grid x c_grid and the one-SE choice on the 1-perp loss; the raw and
-    1-perp residuals (J units) of the chosen full-sample fit."""
+    """CV table over phi_grid x c_grid and the paired one-SE choice on the 1-perp loss; the
+    raw and 1-perp residuals (J units) of the chosen full-sample fit."""
     d = assemble(panel, contenders, list(design.PHI_NAMES), list(design.C_NAMES))
     t = len(d.quarters)
     everything = np.arange(t)
@@ -86,18 +133,34 @@ def rung1_cv(panel: DiscoveryPanel, contenders: ContenderSet, *, phi_grid, c_gri
                           "cv_mse_raw_se": float(np.std(raw, ddof=1) / np.sqrt(n_folds)),
                           "fold_mse": perp, "fold_mse_raw": raw,
                           "fold_active_conductance": active_c})
-    best, chosen = _one_se(table, "cv_mse")
-    best_raw, chosen_raw = _one_se(table, "cv_mse_raw")
+    best, chosen, band = one_se_choice(table, "cv_mse", paired=True)
+    _, chosen_v1, band_v1 = one_se_choice(table, "cv_mse", paired=False)
+    best_raw, chosen_raw, _ = one_se_choice(table, "cv_mse_raw", paired=True)
     sol = solve_bilinear(d, everything, chosen["l1_phi"], chosen["l1_c"])
     y, fitted = _predict(d, everything, sol)
     residuals = ((y - fitted).reshape(t, -1)) * d.scale
+    fit = _active(d, sol)
+    if fit["empty"]:
+        fit["note"] = EMPTY_NOTE
+    fit_v1 = _active(d, solve_bilinear(d, everything, chosen_v1["l1_phi"], chosen_v1["l1_c"]))
     pick = lambda r, loss: {"l1_phi": r["l1_phi"], "l1_c": r["l1_c"], loss: r[loss],
                             f"{loss}_se": r[f"{loss}_se"]}
     return {"grid_phi": [float(g) for g in phi_grid], "grid_c": [float(g) for g in c_grid],
             "n_folds": n_folds, "folds": [[d.quarters[f[0]], d.quarters[f[-1]]] for f in folds],
             "units": "J divided by its rms over the sample",
             "loss": "mean squared error of the 1-perp projection of held-out J / scale",
-            "table": table, "best": pick(best, "cv_mse"), "chosen": pick(chosen, "cv_mse"),
+            "rule": "paired one-SE", "table": table, "best": pick(best, "cv_mse"),
+            "chosen": pick(chosen, "cv_mse"),
+            "band": {"n_in_band": len(band), "n_cells": len(table),
+                     "cells": [[r["l1_phi"], r["l1_c"]] for r in band]},
+            "plateau": {"l1_phi": _plateau(table, chosen, "l1_phi", phi_grid),
+                        "l1_c": _plateau(table, chosen, "l1_c", c_grid)},
+            "chosen_fit": fit,
+            "selection_v1": {"rule": "unpaired one-SE", "l1_phi": chosen_v1["l1_phi"],
+                             "l1_c": chosen_v1["l1_c"], "n_in_band": len(band_v1),
+                             "n_cells": len(table), "empty_fit": fit_v1["empty"],
+                             "active_phi": fit_v1["active_phi"],
+                             "active_c": fit_v1["active_c"]},
             "raw_loss": {"best": pick(best_raw, "cv_mse_raw"),
                          "chosen": pick(chosen_raw, "cv_mse_raw")},
             "chosen_active_conductance_by_fold": chosen["fold_active_conductance"],
@@ -274,21 +337,26 @@ def dmdc_cv(panel: DiscoveryPanel, *, delays, ranks, origin_start: str) -> dict:
 
 # --- grid edges -----------------------------------------------------------------------------
 
-def _edge(setting: str, value, grid: list) -> list[dict]:
+def _edge(setting: str, value, grid: list, plateau=None, whole=None) -> list[dict]:
     if len(grid) < 2 or value not in (grid[0], grid[-1]):
         return []
     return [{"setting": setting, "value": value, "grid": grid,
-             "edge": "lower" if value == grid[0] else "upper"}]
+             "edge": "lower" if value == grid[0] else "upper", "plateau": plateau,
+             "whole_grid_in_band": whole}]
 
 
 def grid_edges(cv: dict) -> list[dict]:
     """Every chosen value on the first or last value of its grid; the DMDc rank against the
-    numeric ranks allowed at the chosen d (None, the full delay state, is not an edge)."""
+    numeric ranks allowed at the chosen d (None, the full delay state, is not an edge). For the
+    rung-1 penalties also whether the edge is a plateau (`_plateau`) and whether every cell of
+    the grid is in the one-SE band; None for the settings chosen by the lowest loss."""
     r1, varx, dmdc = cv["rung1"], cv["varx"], cv["dmdc"]
     d, r = dmdc["chosen"]["delays"], dmdc["chosen"]["rank"]
     ranks = [k for k in dmdc["ranks"] if k is not None and k < 7 * d]
-    return [*_edge("l1_phi", r1["chosen"]["l1_phi"], r1["grid_phi"]),
-            *_edge("l1_c", r1["chosen"]["l1_c"], r1["grid_c"]),
+    whole = r1["band"]["n_in_band"] == r1["band"]["n_cells"]
+    return [*_edge("l1_phi", r1["chosen"]["l1_phi"], r1["grid_phi"], r1["plateau"]["l1_phi"],
+                   whole),
+            *_edge("l1_c", r1["chosen"]["l1_c"], r1["grid_c"], r1["plateau"]["l1_c"], whole),
             *_edge("varx_lags", varx["chosen"]["lags"], varx["lag_sets"]),
             *_edge("varx_ebic_gamma", varx["chosen"]["ebic_gamma"], varx["gammas"]),
             *_edge("exog_p", cv["exogenous"]["p"], cv["exogenous"]["grid"]),

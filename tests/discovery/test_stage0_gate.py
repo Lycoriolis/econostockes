@@ -18,10 +18,14 @@ from econostockes.discovery.nulls import DETRENDS
 from econostockes.discovery.panel import RAW, DiscoveryPanel, quarter_index, quarter_label
 from econostockes.discovery.stage0_config import checksum, finalise, holdout_mentions, verify_checksum
 from econostockes.discovery.stage0_cv import (
+    active_terms,
     grid_edges,
+    one_se_choice,
     ones_invariance,
     politis_white_block_length,
 )
+from econostockes.discovery.stage0_power import summarise_rung3
+from econostockes.discovery.stage0_rates import binomial_ci95
 from econostockes.discovery.stage0_worlds import (
     P_PROJ,
     RealStructure,
@@ -35,6 +39,7 @@ from econostockes.discovery.stage0_worlds import (
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FROZEN = ROOT / "results" / "discovery" / "frozen_config.json"
+PILOT = ROOT / "results" / "discovery" / "stage0_pilot.json"
 N = 8
 OFF = ~np.eye(N, dtype=bool)
 CONTENDERS = ("gross_saving_gdp", "net_fin_worth_gdp", "leverage_ratio", "val_return_4q_lag",
@@ -95,8 +100,19 @@ def assert_valid_config(cfg: dict) -> None:
     assert d >= 1 and (r is None or 1 <= r < 7 * d)
     assert isinstance(cv["at_grid_edge"], list)
     for edge in cv["at_grid_edge"]:
-        assert set(edge) == {"setting", "value", "grid", "edge"}
+        assert set(edge) == {"setting", "value", "grid", "edge", "plateau",
+                             "whole_grid_in_band"}
         assert edge["edge"] in ("lower", "upper")
+    r1 = cv["rung1"]
+    assert r1["rule"] == "paired one-SE"
+    assert 1 <= r1["band"]["n_in_band"] <= r1["band"]["n_cells"] == len(r1["table"])
+    v1 = r1["selection_v1"]
+    assert v1["rule"] == "unpaired one-SE" and isinstance(v1["empty_fit"], bool)
+    assert 1 <= v1["n_in_band"] <= v1["n_cells"]
+    fit = r1["chosen_fit"]
+    assert isinstance(fit["empty"], bool)
+    assert fit["empty"] == (not fit["active_phi"] and not fit["active_c"])
+    assert ("note" in fit) == fit["empty"]
     inv = cv["ones_invariance"]
     assert inv["max_abs_coefficient_difference"] < 1e-8
     assert inv["max_abs_fitted_difference"] < 1e-8
@@ -115,6 +131,18 @@ def assert_valid_config(cfg: dict) -> None:
         for key in ("rung1", "rung2", "rung3_tau_floor", "temperature", "model_choice"):
             assert key in s0a, key
         assert "mmd_power" in s0a["model_choice"]
+        # every rate carries its count, n and 95 % interval
+        for cell in s0a["rung1"]["by_snr"].values():
+            for by_name in cell["selection_ci95"].values():
+                for ci in by_name.values():
+                    assert set(ci) == {"k", "n", "lo", "hi"} and ci["lo"] <= ci["hi"]
+        for row in s0a["rung3_tau_floor"]["table"].values():
+            for entry in row.values():
+                assert entry["ci95"]["n"] == entry["n_worlds"]
+        assert set(s0a["rung3_tau_floor"]["censored_at_first_positive_tau"]) == set(
+            s0a["rung3_tau_floor"]["tau_min"])
+        for conf in s0a["model_choice"]["confusion"].values():
+            assert set(conf["argmax_ci95"]) == set(conf["argmax_rate"])
 
     s0b = cfg["stage0b"]
     assert s0b["status"] in ("pending", "filled")
@@ -139,6 +167,8 @@ def test_the_committed_frozen_config_passes_the_gate():
                                       effect_size_snr=design.EFFECT_SIZE_SNR)
     assert cfg["go_no_go"] == gate_v2(var_perp=real["var_perp"],
                                       effect_size_snr=design.EFFECT_SIZE_SNR)
+    pilot = json.loads(PILOT.read_text())
+    assert pilot["git_sha"] == cfg["git_sha"] and pilot["git_dirty"] is False
 
 
 def test_checksum_covers_every_value_but_itself():
@@ -302,15 +332,69 @@ def test_rung1_fits_are_invariant_to_the_all_ones_component():
 
 def test_grid_edges_lists_every_chosen_value_on_the_edge_of_its_grid():
     cv = {"rung1": {"grid_phi": [0.1, 0.2, 0.5], "grid_c": [0.001, 0.01, 0.1],
-                    "chosen": {"l1_phi": 0.5, "l1_c": 0.01}},
+                    "chosen": {"l1_phi": 0.5, "l1_c": 0.01},
+                    "plateau": {"l1_phi": True, "l1_c": False},
+                    "band": {"n_in_band": 9, "n_cells": 9}},
           "varx": {"lag_sets": [[1], [1, 2]], "gammas": [0.5, 1.0],
                    "chosen": {"lags": [1], "ebic_gamma": 0.5}},
           "exogenous": {"grid": [1, 2, 4], "p": 2},
           "dmdc": {"delays": [1, 2, 3], "ranks": [None, 4, 7, 10],
                    "chosen": {"delays": 2, "rank": 10}}}
-    edges = {e["setting"]: e["edge"] for e in grid_edges(cv)}
-    assert edges == {"l1_phi": "upper", "varx_lags": "lower", "varx_ebic_gamma": "lower",
-                     "dmdc_rank": "upper"}
+    edges = {e["setting"]: e for e in grid_edges(cv)}
+    assert {k: e["edge"] for k, e in edges.items()} == {
+        "l1_phi": "upper", "varx_lags": "lower", "varx_ebic_gamma": "lower", "dmdc_rank": "upper"}
+    assert edges["l1_phi"]["plateau"] is True and edges["l1_phi"]["whole_grid_in_band"] is True
+    assert edges["varx_lags"]["plateau"] is None
+    assert edges["varx_lags"]["whole_grid_in_band"] is None
+
+
+def cell(l1_phi, l1_c, folds):
+    return {"l1_phi": l1_phi, "l1_c": l1_c, "cv_mse": float(np.mean(folds)),
+            "cv_mse_se": float(np.std(folds, ddof=1) / np.sqrt(len(folds))), "fold_mse": folds}
+
+
+def test_the_paired_one_se_rule_ignores_a_fold_every_cell_finds_hard():
+    # fold 1 is hard for every cell (it inflates the unpaired sd); B is worse than the best in
+    # every fold by 0.1, C ties the best up to fold noise
+    best = cell(0.01, 0.01, [1.0, 0.2, 0.2, 0.2])
+    worse = cell(1.0, 0.2, [1.1, 0.3, 0.3, 0.3])
+    tied = cell(0.1, 0.01, [1.0, 0.21, 0.19, 0.2])
+    table = [best, worse, tied]
+    b, chosen, band = one_se_choice(table, "cv_mse", paired=False)
+    assert b is best and chosen is worse and len(band) == 3      # unpaired: everything in band
+    b, chosen, band = one_se_choice(table, "cv_mse", paired=True)
+    assert b is best and chosen is tied
+    assert band == [best, tied]
+
+
+def test_binomial_intervals_are_clopper_pearson():
+    ci = binomial_ci95(3, 20)
+    assert (ci["k"], ci["n"]) == (3, 20)
+    assert ci["lo"] == pytest.approx(0.0321, abs=1e-4) and ci["hi"] == pytest.approx(0.3789, abs=1e-4)
+    assert binomial_ci95(0, 20)["lo"] == 0.0
+    assert binomial_ci95(0, 20)["hi"] == pytest.approx(0.1684, abs=1e-4)
+    assert binomial_ci95(20, 20)["hi"] == 1.0
+    assert binomial_ci95(0, 0) == {"k": 0, "n": 0, "lo": None, "hi": None}
+
+
+def test_tau_min_on_the_first_positive_grid_tau_is_flagged_censored():
+    runs = [{"snr": s, "tau": t, "k": k, "identified": t > 0 or k == 0, "tau_hat": t,
+             "p_value": 0.0} for s in (1.0, 2.0) for t in (0.0, 0.25, 1.0) for k in range(5)]
+    runs = [r for r in runs if not (r["snr"] == 2.0 and r["tau"] == 0.25)]
+    out = summarise_rung3(runs, (0.0, 0.25, 1.0), (1.0, 2.0))
+    assert out["tau_min"] == {"1.0": 0.25, "2.0": 1.0}
+    assert out["censored_at_first_positive_tau"] == {"1.0": True, "2.0": False}
+    assert out["table"]["1.0"]["0.0"]["ci95"] == binomial_ci95(1, 5)
+    assert out["false_inertia_worlds"]["1.0"] == [0]
+    assert "not reached" not in out["note"]
+
+
+def test_an_empty_rung1_fit_is_recognised():
+    world = synthetic_world(fake_structure(), seed=2, snr=4.0)
+    empty = active_terms(world.panel, world.contenders, l1_phi=1e3, l1_c=1e3)
+    assert empty == {"empty": True, "active_phi": [], "active_c": []}
+    full = active_terms(world.panel, world.contenders, l1_phi=1e-4, l1_c=1e-4)
+    assert not full["empty"] and full["active_phi"]
 
 
 # --- the era tie-break fix ----------------------------------------------------------------------

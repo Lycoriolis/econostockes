@@ -39,6 +39,7 @@ from econostockes.discovery.spectral import (
     surrogate_operator_test,
 )
 from econostockes.discovery import stage0_models
+from econostockes.discovery.stage0_worlds import ar1_series as ar1
 from econostockes.discovery.summaries import flow_summaries, relaxation_times, summary_names
 
 N = 8
@@ -47,14 +48,6 @@ G = 0.015                                   # constant GDP dilution of the synth
 
 
 # --- shared synthetic pieces --------------------------------------------------------------------
-
-def ar1(rng, shape, phi, sd=1.0):
-    x = np.empty(shape)
-    x[0] = rng.normal(scale=sd, size=shape[1:])
-    for t in range(1, shape[0]):
-        x[t] = phi * x[t - 1] + rng.normal(scale=sd * np.sqrt(1 - phi**2), size=shape[1:])
-    return x
-
 
 def path_conductance(weight=0.5):
     c = np.zeros((N, N))

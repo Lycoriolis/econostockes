@@ -18,12 +18,10 @@ from scipy import stats
 
 from econostockes.discovery import stage0_design as design
 from econostockes.discovery.compare import Prior, SimulatorModel
-from econostockes.discovery.stage0_worlds import ar1_series
+from econostockes.discovery.stage0_worlds import N, P_PROJ, ar1_series
 
-N = 8
 T = 246
 G = 0.015
-P_PROJ = np.eye(N) - 1.0 / N
 
 
 X_PATH = ar1_series(np.random.default_rng(1001), (T + 1, N), 0.9)

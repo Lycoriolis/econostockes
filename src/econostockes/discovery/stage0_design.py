@@ -7,6 +7,9 @@ listed in `POST_HOC_CHANGES` with its reason and is copied into frozen_config.js
 Version stage0a-2 (rulings R36-R38, after the owner's 2026-12-15 decision "the slack is a
 node"): the noise model, the gate and the edge grids below were re-declared and committed
 before the rerun's pilot and full run; every change from stage0a-1 is in `POST_HOC_CHANGES`.
+Version stage0a-3 (ruling R39, after the owner's decision "paired one-SE", taken on seeing the
+stage0a-2 band hold all 63 cells): the rung-1 penalty rule below is re-declared and committed
+before the round-3 pilot and full run; nothing else in the design changes.
 
 Stage 0a (run before the real-data fit) has two parts:
 (A) synthetic power analysis with the Rust simulator on panels with the real structure (the
@@ -19,7 +22,7 @@ Stage 0b (settings that need the agent bank M4) is a procedure (`stage0b.run_sta
 settings and seeds are declared here and which runs unchanged after Task 8 builds the bank.
 """
 
-CONFIG_VERSION = "stage0a-2"
+CONFIG_VERSION = "stage0a-3"
 
 # --- the planted law of the synthetic real-structure worlds ------------------------------------
 PHI_NAMES = ("gross_saving_gdp", "net_fin_worth_gdp", "leverage_ratio", "val_return_4q_lag")
@@ -75,14 +78,25 @@ CV_FOLDS = 6                  # contiguous blocks of quarters, two per era
 # extended down to where conductance contenders can enter).
 L1_PHI_GRID = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0)
 L1_C_GRID = (0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2)
-# Rule: one-standard-error rule on the CV loss. Loss (stage0a-2): the mean squared error of the
+# Rule (stage0a-3, ruling R39): paired one-standard-error rule on the CV loss. Loss
+# (stage0a-2): the mean squared error of the
 # 1-perp projection of the held-out J / scale. The fitted flows lie in 1-perp, so the slack's
 # equal share adds a per-fold constant to every cell's loss: it never moves the best cell, only
 # widens the one-SE band; under the slack-node reading it is not Darcy error. The fit itself is
 # unchanged (fit_core on the panel J, as Task 7 fits it); the raw-J loss and its choice are
-# reported beside it. Among the cells whose CV loss is within one standard error (sd of the
-# fold losses / sqrt(folds)) of the best cell, take the largest l1_phi + l1_c; ties go to the
-# larger l1_phi, then the larger l1_c.
+# reported beside it. best = the cell with the lowest mean fold loss. For every cell c, the
+# fold-wise differences d_k = L_k(c) - L_k(best), k = 1..K, and SE_c = sd(d, ddof=1) / sqrt(K);
+# c is in the band when mean(d) <= SE_c (best itself always is). Among the cells in the band
+# take the largest l1_phi + l1_c; ties go to the larger l1_phi, then the larger l1_c. This is the
+# only one-SE rule of Stage 0 (VARX, DMDc and the exogenous order take the lowest loss / BIC).
+# selection_v1 (stage0a-1/2, unpaired: the band was best + sd(best's fold losses) / sqrt(K),
+# which the 1953-63 fold's loss inflated) is computed on the same table and reported beside
+# it, with its band size and whether its fit is empty.
+# The chosen full-sample fit is recorded as empty when it has no potential and no conductance
+# contender term (every phi slope and every theta beyond the baseline exactly 0): its residual
+# is then the 1-perp J itself, so the synthetic residual bootstrap resamples real P J.
+# Plateau (reported in at_grid_edge): a chosen l1 on its grid's edge whose fold losses equal
+# those of the next value inward, the other penalty fixed.
 # Block length b: Politis-White (2004) automatic block length with the Patton-Politis-White
 # (2009) correction, circular/moving block version, on each sector's 1-perp residuals of the
 # full-sample rung-1 fit at the chosen penalties (stage0a-1: raw residuals, which carry the
@@ -184,10 +198,15 @@ LOG_SCORE_SHRINKAGE = 0.1
 TAU_PRIOR = (0.0, 4.0)        # uniform prior of M1's tau, quarters
 
 # --- seeds (fresh: none used by Tasks 1-5) ------------------------------------------------------
-# Replicate k of a design cell uses numpy default_rng([base, cell..., k]). Unchanged in
-# stage0a-2: stage0a-1 stopped at no-go before any synthetic world or model-choice run, so no
-# seed below has produced a result yet (the pilots' timing units use base + 1 / replicate 0 and
-# keep no result).
+# Common random numbers: replicate k of a sweep draws its world from seed_of(base, k), with no
+# SNR or tau index, so the same world draw (alpha, slack path, bootstrap blocks, edge noise)
+# recurs in every SNR and tau cell of that sweep, and cells differ only by the planted effect
+# (paired comparisons across SNR and tau; rates of different cells are not independent). Fits
+# use default_rng([base, k, 1]). (Declared as "default_rng([base, cell..., k])" up to
+# stage0a-2, which the code never did; corrected wording, the code is unchanged.) Every rate is
+# reported with its count, n and Clopper-Pearson 95 % interval (`stage0_rates`). Seeds unchanged
+# in stage0a-2 and stage0a-3: stage0a-1 stopped at no-go before any synthetic world or
+# model-choice run; stage0a-3 reuses stage0a-2's worlds, which keeps the rounds paired.
 SEEDS = dict(rung1=61000, rung2_calibration=62000, rung2_evaluation=63000, rung3=64000,
              temperature=65000, confusion_world=66000, confusion_abc=67000,
              confusion_pilot=68000, confusion_predictive=69000, varx_cv=70000,
@@ -276,4 +295,16 @@ POST_HOC_CHANGES: list[dict] = [
             "0.01-0.2 (conductance contenders exactly 0 in every fold). CV stays on the fit "
             "window only",
      "seen_before_change": _SEEN_V1},
+    {"what": "rung-1 penalty rule: paired one-SE (SE of each cell's fold-wise loss difference "
+             "to the best cell) instead of the unpaired one-SE (sd of the best cell's fold "
+             "losses); selection_v1 (unpaired one-SE): (l1_phi 1.0, l1_c 0.2), empty rung-1 "
+             "fit; 63/63 cells in band, kept and reported beside the paired choice",
+     "why": "owner decision of 15 Dec 2026 (ruling R39), made after seeing the stage0a-2 "
+            "result: the unpaired band held every cell of the grid (the 1953-63 fold's MSE "
+            "1.15 against 0.14-0.52 inflated the between-fold sd), so the choice was set by "
+            "the grid's extent and gave the empty rung-1 fit; the chosen cell was 4.3 paired "
+            "SEs worse than the best",
+     "seen_before_change": "stage0a-2 frozen config and its review: selection (1.0, 0.2) with "
+                           "63/63 cells in band, best cell (0.02, 0.01), the l1_phi 0.5 and "
+                           "1.0 rows identical, the empty fit, every sweep rate"},
 ]

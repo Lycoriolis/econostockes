@@ -1,7 +1,8 @@
 """Stage 0a pilot: time one unit of each sweep and extrapolate the full run (no result is kept).
 
-Each synthetic unit is timed on the real structure at SNR 1 and the mid tau of the grid. The model-choice unit is one full ABC run per true model. The extrapolation
-divides by the number of workers (the units are independent).
+Each synthetic unit is timed on the real structure at SNR 1 and the mid tau of the grid. The
+model-choice unit is one full ABC run per true model. The extrapolation divides by the number
+of workers (the units are independent). The output records the git SHA and dirty state.
 """
 
 import time
@@ -10,6 +11,7 @@ from econostockes.discovery import stage0_design as design
 from econostockes.discovery import stage0_power as power
 from econostockes.discovery.stage0 import _plan, feasible_snrs, real_part
 from econostockes.discovery.stage0_choice import calibration, model_choice_run, seed_of
+from econostockes.discovery.stage0_config import git_state
 from econostockes.discovery.stage0_models import MODELS
 
 
@@ -20,6 +22,7 @@ def _timed(fn, task) -> float:
 
 
 def run_pilot(*, workers: int, log=print) -> dict:
+    sha, dirty = git_state()
     plan = _plan(False)
     t0 = time.perf_counter()
     cv, structure, _ = real_part(plan, log)
@@ -57,7 +60,7 @@ def run_pilot(*, workers: int, log=print) -> dict:
               "model_choice": len(MODELS) * reps["confusion_seeds"]}
     hours = {k: counts[k] * unit[k] / workers / 3600 for k in counts}
     feasible, infeasible = feasible_snrs(structure, design.SNR_GRID)
-    out = {"workers": workers, "real_part_seconds": real_seconds, "unit_seconds": unit,
+    out = {"git_sha": sha, "git_dirty": dirty, "workers": workers, "real_part_seconds": real_seconds, "unit_seconds": unit,
            "model_choice_unit_by_truth": choice, "units": counts,
            "extrapolated_hours_all_snrs": hours,
            "extrapolated_total_hours_all_snrs": sum(hours.values()) + real_seconds / 3600,

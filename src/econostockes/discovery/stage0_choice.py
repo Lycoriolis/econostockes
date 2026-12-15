@@ -21,6 +21,7 @@ from econostockes.discovery.compare import (
     scale_weights,
 )
 from econostockes.discovery.realism import gaussian_log_score, median_bandwidth, mmd_check
+from econostockes.discovery.stage0_rates import rate_ci95
 from econostockes.discovery.summaries import flow_summaries, summary_names
 
 ANGLES = np.array([n.startswith("ar2_angle") for n in summary_names()])
@@ -148,8 +149,10 @@ def summarise(runs: list[dict], names: list[str]) -> dict:
             "mean_probability": {m: float(np.mean([r["probabilities"][m] for r in rs]))
                                  for m in names},
             "argmax_rate": {m: float(np.mean([r["argmax"] == m for r in rs])) for m in names},
+            "argmax_ci95": {m: rate_ci95(r["argmax"] == m for r in rs) for m in names},
             "p_true_above_gate_rate": float(np.mean([r["probabilities"][truth] > GATE
                                                      for r in rs])),
+            "p_true_above_gate_ci95": rate_ci95(r["probabilities"][truth] > GATE for r in rs),
             "p_true": [r["probabilities"][truth] for r in rs],
             "stop_reasons": {s: sum(r["stop_reason"] == s for r in rs)
                              for s in sorted({r["stop_reason"] for r in rs})}}
@@ -167,9 +170,14 @@ def summarise(runs: list[dict], names: list[str]) -> dict:
             "mmd_power": {"wrong_model_outside_rate": float(np.mean(power_pairs))
                           if power_pairs else None, "n_pairs": len(power_pairs),
                           "true_model_outside_rate": float(np.mean(size_pairs))
-                          if size_pairs else None, "n_true": len(size_pairs)},
+                          if size_pairs else None, "n_true": len(size_pairs),
+                          "wrong_model_outside_ci95": rate_ci95(power_pairs),
+                          "true_model_outside_ci95": rate_ci95(size_pairs),
+                          "note": "pairs of one world share its data, so the intervals treat "
+                                  "dependent pairs as independent"},
             "log_score": {"true_beats_wrong_rate": float(np.mean(log_wins)) if log_wins
-                          else None, "n_pairs": len(log_wins)}}
+                          else None, "n_pairs": len(log_wins),
+                          "true_beats_wrong_ci95": rate_ci95(log_wins)}}
 
 
 def study(models, *, seeds_per_truth: int, seed_bases: tuple[int, int, int], settings: dict,

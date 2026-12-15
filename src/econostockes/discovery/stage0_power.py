@@ -8,7 +8,10 @@ Units (one world, one fit; picklable tasks for a process pool) and their summari
 - temperature: inclusion of the T contenders with and without a planted turnover temperature.
 Fits use the fit-window API of Task 3 on the planted support where the rung needs one (rungs
 2-3: gross_saving, leverage, inv_spread), as the real fit passes rung 1's identified support.
-A world's seed depends on its replicate index, not on the SNR or tau, so cells are paired.
+A world's seed depends on its replicate index, not on the SNR or tau (common random numbers):
+the same world draws recur in every cell of a sweep, so cells are paired, not independent.
+Every rate comes with its count, n and Clopper-Pearson 95 % interval (`stage0_rates`), and the
+false selections with the replicate indices of the worlds that made them.
 """
 
 import time
@@ -18,6 +21,7 @@ import numpy as np
 from econostockes.discovery import stage0_design as design
 from econostockes.discovery.fit import fit_rung1, fit_rung2, fit_rung3, fit_temperature
 from econostockes.discovery.stage0_choice import seed_of
+from econostockes.discovery.stage0_rates import rate_ci95
 from econostockes.discovery.stage0_worlds import synthetic_world
 
 SUPPORT_PHI = list(design.ACTIVE)
@@ -134,6 +138,8 @@ def summarise_rung1(runs, snrs, infeasible) -> dict:
             "mean_inclusion": {n: float(np.mean([r["inclusion"][n] for r in rs])) for n in names},
             "selection_rate": {str(th): {n: float(np.mean([r["inclusion"][n] >= th for r in rs]))
                                          for n in names} for th in design.INCLUSION_GRID},
+            "selection_ci95": {str(th): {n: rate_ci95(r["inclusion"][n] >= th for r in rs)
+                                         for n in names} for th in design.INCLUSION_GRID},
             "active_sign_correct": {n: float(np.mean([r["sign_ok"][n] for r in rs]))
                                     for n in design.ACTIVE}}
     pooled_null = {str(th): _rate(r["inclusion"][n] >= th for r in runs for n in design.NULLS)
@@ -145,9 +151,18 @@ def summarise_rung1(runs, snrs, infeasible) -> dict:
         if pooled_null[str(th)] is not None and pooled_null[str(th)] <= design.MAX_NULL_FALSE_SELECTION:
             threshold, flagged = th, False
             break
+    pooled_ci = {kind: {str(th): rate_ci95(r["inclusion"][n] >= th for r in runs for n in ns)
+                        for th in design.INCLUSION_GRID}
+                 for kind, ns in (("null", design.NULLS), ("active", actives))}
     return {"actives": actives, "nulls": list(design.NULLS), "by_snr": by_snr,
             "infeasible_snrs": infeasible, "pooled_null_false_selection": pooled_null,
-            "pooled_active_recovery": pooled_active, "inclusion_threshold": threshold,
+            "pooled_null_false_selection_ci95": pooled_ci["null"],
+            "pooled_active_recovery": pooled_active,
+            "pooled_active_recovery_ci95": pooled_ci["active"],
+            "pooled_note": "pooled over contenders x worlds x SNRs; the SNR cells share their "
+                           "world draws (common random numbers), so the pooled interval treats "
+                           "dependent trials as independent",
+            "inclusion_threshold": threshold,
             "threshold_rule_failed": flagged}
 
 
@@ -175,7 +190,13 @@ def summarise_rung2(runs, snrs) -> dict:
                     "circulation_selected_rate": _rate(r["circulation_selected"] for r in rs),
                     "memory_selected_rate": _rate(r["memory_selected"] for r in rs),
                     "strain_mean_inclusion": _rate(r["strain_inclusion"] for r in rs),
-                    "strain_selected_rate": _rate(r["strain_selected"] for r in rs)}
+                    "strain_selected_rate": _rate(r["strain_selected"] for r in rs),
+                    "ci95": {key: rate_ci95(r[key] for r in rs)
+                             for key in ("circulation_selected", "memory_selected",
+                                         "strain_selected")},
+                    "worlds": {key: [r["k"] for r in rs if r[key]]
+                               for key in ("circulation_selected", "memory_selected",
+                                           "strain_selected")}}
             if kind == "circulation":
                 cell["mean_circulation_corr"] = _rate(r["circulation_corr"] for r in rs)
             out.setdefault(kind, {})[str(snr)] = cell
@@ -183,7 +204,7 @@ def summarise_rung2(runs, snrs) -> dict:
 
 
 def summarise_rung3(runs, taus, snrs) -> dict:
-    table, floor, size = {}, {}, {}
+    table, floor, size, censored, false_worlds = {}, {}, {}, {}, {}
     for snr in snrs:
         rates = {}
         for tau in taus:
@@ -191,6 +212,7 @@ def summarise_rung3(runs, taus, snrs) -> dict:
             if rs:
                 rates[str(tau)] = {
                     "detection_rate": float(np.mean([r["identified"] for r in rs])),
+                    "ci95": rate_ci95(r["identified"] for r in rs),
                     "n_worlds": len(rs),
                     "median_tau_hat": float(np.median([r["tau_hat"] for r in rs]))}
         if not rates:
@@ -203,10 +225,21 @@ def summarise_rung3(runs, taus, snrs) -> dict:
                 tau_min = t
                 break
         floor[str(snr)] = tau_min
+        censored[str(snr)] = tau_min is not None and tau_min == min(t for t in taus if t > 0)
         size[str(snr)] = rates["0.0"]["detection_rate"] if "0.0" in rates else None
+        false_worlds[str(snr)] = sorted(r["k"] for r in runs
+                                        if r["snr"] == snr and r["tau"] == 0 and r["identified"])
+    notes = []
+    if any(v is None for v in floor.values()):
+        notes.append("tau_min None: the target power is not reached on the grid (> its largest "
+                     "tau)")
+    if any(censored.values()):
+        notes.append("tau_min on the first positive grid tau is censored: the floor is at most "
+                     "that tau, not equal to it")
     return {"target_power": design.TARGET_POWER, "alpha": design.RUNG3_ALPHA, "table": table,
-            "tau_min": floor, "false_inertia_rate": size,
-            "note": "tau_min None: not reached on the grid (> its largest tau)"}
+            "tau_min": floor, "censored_at_first_positive_tau": censored,
+            "false_inertia_rate": size, "false_inertia_worlds": false_worlds,
+            "note": "; ".join(notes) or "tau_min reached above the first positive grid tau"}
 
 
 def summarise_temperature(runs, threshold) -> dict:
@@ -218,6 +251,8 @@ def summarise_temperature(runs, threshold) -> dict:
             "mean_inclusion": {n: float(np.mean([r["inclusion"][n] for r in rs]))
                                for n in design.T_NAMES},
             "selection_rate": {n: float(np.mean([r["inclusion"][n] >= threshold for r in rs]))
+                               for n in design.T_NAMES},
+            "selection_ci95": {n: rate_ci95(r["inclusion"][n] >= threshold for r in rs)
                                for n in design.T_NAMES}}
     return {"snr": design.TEMPERATURE_SNR, "planted": "gross_turnover_vol when hot > 0",
             "by_hot": out}
