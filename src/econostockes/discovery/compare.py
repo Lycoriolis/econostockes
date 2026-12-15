@@ -5,9 +5,9 @@ Models. A model is either
 - `SimulatorModel(name, prior, simulate)`: a few parameters with an independent prior
   (`Prior`, scipy frozen univariate distributions) and `simulate(theta (n, p), rng)` returning
   n data sets (for instance (n, T, 8) inflows); or
-- `BankModel(name, summaries)`: a fixed bank of summary vectors (n_bank, K), such as the agent
-  model M4's prior-predictive runs, with nothing fitted. Drawing from it is drawing a bank row
-  uniformly at random.
+- `BankModel(name, summaries)`: a fixed bank of summary vectors (n_bank, K) with nothing fitted:
+  the agent model M4's prior-predictive runs, or (ruling R33) the VARX M3 as a fitted VARX plus
+  residual-bootstrap draws, summarised by the caller with the same summary function.
 The summary function and its weights are arguments (Stage 0 freezes them): every simulated data
 set goes through `summary`, the observed data too; bank rows must already be summaries made by
 the same function. The discrepancy is the weighted Euclidean distance
@@ -17,28 +17,36 @@ rollout) has d = inf and is rejected. `scale_weights` gives 1/MAD^2 weights from
 
 Algorithm (Toni et al. 2009; Beaumont et al. 2009; adaptive tolerance as in Del Moral et al.
 2012). Generation 0 is rejection ABC from the prior at tolerance eps_0 (inf for the adaptive
-schedule). In generation t >= 1:
-1. a model m is drawn from its prior probability pi(m) (the model kernel is the model prior, so
-   no model can die for good);
-2. if m has particles in generation t-1, theta is drawn from them by weight and moved by a
-   Gaussian kernel with covariance `kernel_scale` x their weighted covariance (Beaumont: 2);
-   proposals outside the prior support are redrawn. With no particles (or a bank model), theta
-   comes from the prior;
-3. the model simulates, and the particle is accepted when d <= eps_t;
-4. its weight is pi(theta | m) / g_m(theta), g_m the kernel mixture density over m's previous
-   particles (1 for a prior draw).
-Proposals go in batches until `n_particles` are accepted. eps_t is either the given `schedule`
-or the weighted `quantile` of the previous generation's distances. The run stops after
-`n_generations`, when eps stops decreasing, when the acceptance rate falls below
-`min_acceptance`, or when the next generation would exceed `max_simulations` (that generation is
-then dropped).
+schedule). eps_t is either the given `schedule` or the weighted `quantile` of the previous
+generation's distances. In each generation:
+- Simulator models. Proposals go in batches, split over the simulator models in proportion to
+  pi(m), until at least `n_particles` simulator particles are accepted; every accepted
+  particle is kept (no cut at the end, which would drop the last-listed model first). For
+  model m, if it had particles in generation t-1, theta is drawn from them by weight and moved
+  by a Gaussian kernel with covariance `kernel_scale` x their weighted covariance (Beaumont:
+  2); with no particles theta comes from the prior. A proposal outside the prior support is a
+  rejected proposal: counted, not simulated, weight 0 (redrawing it instead would make the
+  proposal density g_m / Z_m and inflate m's evidence near a prior bound). A simulated
+  particle is accepted when d <= eps_t, with weight pi(theta | m) / g_m(theta), g_m the
+  untruncated kernel mixture over m's previous particles (1 for a prior draw).
+- Bank models are not sampled: every bank row's distance is computed, and the rows within
+  eps_t are the bank's particles. `bank_hits` records how many distinct rows that is; a
+  generation in which a bank has fewer than `min_bank_hits` rows is refused (the run stops and
+  keeps the previous generation, stop_reason "min_bank_hits").
 
-Model probabilities. P_t(m) = sum of the weights of m's particles / sum of all weights. Since
-the number of proposals of m is proportional to pi(m), P_t(m) is proportional to
-pi(m) Pr(d <= eps_t | m), the ABC evidence at eps_t. Bayes factors divide out the model prior.
+Evidence and model probabilities. For a simulator model, Z_m(eps_t) is estimated by
+(sum of the weights of m's accepted particles) / (number of m's proposals, out-of-support ones
+included): an unbiased importance-sampling estimate of Pr(d <= eps_t | m). For a bank,
+Z_m = (rows within eps_t) / n_bank exactly. P_t(m) = pi(m) Z_m / sum_m' pi(m') Z_m'. Particle
+weights are normalised so that model m's particles carry P_t(m) in total. Bayes factors divide
+out the model prior. The run stops after `n_generations`, when eps stops decreasing, when the
+simulator acceptance rate falls below `min_acceptance`, when a bank falls below
+`min_bank_hits`, or when the next generation would exceed `max_simulations` (that generation
+is dropped). The settings are recorded in `ABCResult.settings`.
 Caveat (Robert et al. 2011): ABC model probabilities converge to the true ones only if the
 summaries are sufficient for the model choice; with insufficient summaries they rank how well
-each model reproduces the summaries.
+each model reproduces the summaries. A bank's evidence is only as good as its rows: with
+200-500 rows and a small eps it rests on a handful of them, hence `min_bank_hits`.
 """
 
 from collections.abc import Callable, Sequence
@@ -107,7 +115,13 @@ Model = SimulatorModel | BankModel
 
 @dataclass(frozen=True, eq=False)
 class Generation:
-    """One population: particles of every model, weights normalised over all particles."""
+    """One population. Weights are normalised over all particles; model m's sum to P(m).
+
+    evidence: per model, the estimate of Pr(d <= eps | m); n_proposals: per simulator model,
+    proposals made (out-of-support ones included); n_outside: proposals outside the prior
+    support; bank_hits: per bank model, distinct rows within eps. acceptance_rate is over the
+    simulator proposals (over the bank rows when there is no simulator model).
+    """
 
     epsilon: float
     model_index: np.ndarray          # (n,) index into the model list
@@ -115,7 +129,11 @@ class Generation:
     weights: np.ndarray              # (n,) normalised importance weights
     distances: np.ndarray            # (n,)
     model_probabilities: dict
+    evidence: dict
+    n_proposals: dict
+    bank_hits: dict
     n_simulations: int
+    n_outside: int
     n_nonfinite: int
     acceptance_rate: float
     ess: float
@@ -128,6 +146,7 @@ class ABCResult:
     observed_summary: np.ndarray
     summary_weights: np.ndarray
     summary: Callable
+    settings: dict
     generations: list = field(default_factory=list)
     stop_reason: str = ""
 
@@ -148,16 +167,25 @@ class ABCResult:
         return sum(g.n_simulations for g in self.generations)
 
     def posterior(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        """(theta (n_m, p), weights summing to 1) of model `name` in the final generation."""
+        """(theta (n_m, p), weights summing to 1) of model `name` in the final generation.
+
+        For a bank model theta is (hits, 0): the bank rows within the final eps.
+        """
         k = self.model_names.index(name)
         g = self.final
         w = g.weights[g.model_index == k]
         return g.theta[k], (w / w.sum() if w.sum() > 0 else w)
 
     def bayes_factor(self, a: str, b: str) -> float:
-        """Posterior odds of a over b divided by their prior odds."""
+        """Posterior odds of a over b divided by their prior odds.
+
+        inf when P(b) = 0 < P(a); nan when both are 0.
+        """
         p = self.model_probabilities
-        return (p[a] / p[b]) / (self.model_prior[a] / self.model_prior[b])
+        prior_odds = self.model_prior[a] / self.model_prior[b]
+        if p[b] == 0:
+            return float("nan") if p[a] == 0 else float("inf")
+        return (p[a] / p[b]) / prior_odds
 
 
 def weighted_distance(summaries: np.ndarray, observed: np.ndarray, weights: np.ndarray) -> np.ndarray:
@@ -250,89 +278,115 @@ class _Kernel:
 
 
 def _propose(model, kernel, n, rng):
-    """n parameter proposals inside the prior support."""
-    if isinstance(model, BankModel) or model.prior.dim == 0:
-        return np.empty((n, 0))
+    """n parameter proposals and the mask of those inside the prior support."""
+    if model.prior.dim == 0:
+        return np.empty((n, 0)), np.ones(n, dtype=bool)
     if kernel is None:
-        return model.prior.sample(n, rng)
-    out = np.empty((0, model.prior.dim))
-    while len(out) < n:
-        cand = kernel.propose(n, rng)
-        out = np.vstack([out, cand[np.isfinite(model.prior.logpdf(cand))]])
-    return out[:n]
+        return model.prior.sample(n, rng), np.ones(n, dtype=bool)
+    theta = kernel.propose(n, rng)
+    return theta, np.isfinite(model.prior.logpdf(theta))
 
 
 def _log_weight(model, kernel, theta):
     """log pi(theta | m) - log g_m(theta); 0 for prior draws and parameter-free models."""
-    if kernel is None or isinstance(model, BankModel) or model.prior.dim == 0:
+    if kernel is None or model.prior.dim == 0:
         return np.zeros(len(theta))
     return model.prior.logpdf(theta) - kernel.log_density(theta)
-
-
-def _simulate(model, theta, summary, rng):
-    if isinstance(model, BankModel):
-        return model.summaries[rng.integers(len(model.summaries), size=len(theta))]
-    data = model.simulate(theta, rng)
-    s = np.asarray(summary(data), dtype=float)
-    return s.reshape(len(theta), -1)
-
-
-def _generation(models, prior, kernels, epsilon, n_particles, batch_size, summary,
-                observed, weights, rng, budget):
-    """Accept n_particles at epsilon; None if the simulation budget runs out first."""
-    M = len(models)
-    acc_m, acc_th, acc_lw, acc_d = [], [[] for _ in range(M)], [], []
-    n_sim = n_nonfinite = n_acc = 0
-    while n_acc < n_particles:
-        if n_sim + batch_size > budget:
-            return None
-        counts = rng.multinomial(batch_size, prior)
-        n_sim += batch_size
-        for k, model in enumerate(models):
-            if counts[k] == 0:
-                continue
-            theta = _propose(model, kernels[k], counts[k], rng)
-            s = _simulate(model, theta, summary, rng)
-            d = weighted_distance(s, observed, weights)
-            n_nonfinite += int((~np.isfinite(s).all(axis=1)).sum())
-            ok = d <= epsilon
-            acc_m.append(np.full(ok.sum(), k))
-            acc_th[k].append(theta[ok])
-            acc_lw.append(_log_weight(model, kernels[k], theta[ok]))
-            acc_d.append(d[ok])
-            n_acc += int(ok.sum())
-    # keep the first n_particles accepted, in proposal order (proposals are iid)
-    m_idx = np.concatenate(acc_m)[:n_particles]
-    logw = np.concatenate(acc_lw)[:n_particles]
-    dist = np.concatenate(acc_d)[:n_particles]
-    order_th = []
-    for k in range(M):
-        th = np.vstack(acc_th[k]) if acc_th[k] else np.empty((0, _dim(models[k])))
-        order_th.append(th[:int((m_idx == k).sum())])
-    w = np.exp(logw - logw.max())
-    w /= w.sum()
-    probs = {models[k].name: float(w[m_idx == k].sum()) for k in range(M)}
-    return Generation(epsilon=float(epsilon), model_index=m_idx, theta=order_th, weights=w,
-                      distances=dist, model_probabilities=probs, n_simulations=n_sim,
-                      n_nonfinite=n_nonfinite, acceptance_rate=n_acc / n_sim,
-                      ess=float(1 / (w**2).sum()))
 
 
 def _dim(model) -> int:
     return 0 if isinstance(model, BankModel) else model.prior.dim
 
 
+def _generation(models, prior, kernels, epsilon, n_particles, batch_size, summary,
+                observed, weights, rng, budget, min_bank_hits):
+    """One population at epsilon; None (and the reason) if a budget or bank guard refuses it."""
+    M = len(models)
+    sims = [k for k, m in enumerate(models) if isinstance(m, SimulatorModel)]
+    acc_th = [[] for _ in range(M)]
+    acc_lw = [[] for _ in range(M)]
+    acc_d = [[] for _ in range(M)]
+    n_prop = dict.fromkeys(sims, 0)
+    n_sim = n_out = n_nonfinite = n_acc = 0
+    share = prior[sims] / prior[sims].sum() if sims else None
+    while sims and n_acc < n_particles:
+        if n_sim + n_out + batch_size > budget:
+            return None, "max_simulations"
+        counts = rng.multinomial(batch_size, share)
+        for k, c in zip(sims, counts):
+            if c == 0:
+                continue
+            model = models[k]
+            theta, inside = _propose(model, kernels[k], c, rng)
+            n_prop[k] += c
+            n_out += int((~inside).sum())
+            theta = theta[inside]
+            if len(theta) == 0:
+                continue
+            n_sim += len(theta)
+            s = np.asarray(summary(model.simulate(theta, rng)), dtype=float).reshape(len(theta), -1)
+            d = weighted_distance(s, observed, weights)
+            n_nonfinite += int((~np.isfinite(s).all(axis=1)).sum())
+            ok = d <= epsilon
+            acc_th[k].append(theta[ok])
+            acc_lw[k].append(_log_weight(model, kernels[k], theta[ok]))
+            acc_d[k].append(d[ok])
+            n_acc += int(ok.sum())
+    evidence, hits, logw_by_model = {}, {}, {}
+    for k, model in enumerate(models):
+        if isinstance(model, BankModel):
+            d = weighted_distance(model.summaries, observed, weights)
+            ok = d <= epsilon
+            hits[model.name] = int(ok.sum())
+            evidence[model.name] = hits[model.name] / len(model.summaries)
+            acc_th[k] = [np.empty((hits[model.name], 0))]
+            acc_d[k] = [d[ok]]
+            logw_by_model[k] = np.zeros(hits[model.name])
+        else:
+            lw = np.concatenate(acc_lw[k]) if acc_lw[k] else np.empty(0)
+            logw_by_model[k] = lw
+            evidence[model.name] = (float(np.exp(special.logsumexp(lw) - np.log(n_prop[k])))
+                                    if len(lw) else 0.0)
+    if min_bank_hits and any(h < min_bank_hits for h in hits.values()):
+        return None, "min_bank_hits"
+    pz = np.array([prior[k] * evidence[m.name] for k, m in enumerate(models)])
+    if pz.sum() <= 0:
+        return None, "no particle accepted"
+    probs = pz / pz.sum()
+    m_idx, w, dist, theta = [], [], [], []
+    for k in range(M):
+        lw = logw_by_model[k]
+        theta.append(np.vstack(acc_th[k]) if acc_th[k] else np.empty((0, _dim(models[k]))))
+        dist.append(np.concatenate(acc_d[k]) if acc_d[k] else np.empty(0))
+        m_idx.append(np.full(len(lw), k))
+        wk = np.exp(lw - lw.max()) if len(lw) else lw
+        w.append(probs[k] * wk / wk.sum() if len(lw) else wk)
+    w = np.concatenate(w)
+    if sims:
+        acceptance = n_acc / (n_sim + n_out)
+    else:
+        acceptance = sum(hits.values()) / sum(len(models[k].summaries) for k in range(M))
+    names = [m.name for m in models]
+    return Generation(
+        epsilon=float(epsilon), model_index=np.concatenate(m_idx), theta=theta, weights=w,
+        distances=np.concatenate(dist), model_probabilities=dict(zip(names, probs.tolist())),
+        evidence=evidence, n_proposals={names[k]: v for k, v in n_prop.items()}, bank_hits=hits,
+        n_simulations=n_sim, n_outside=n_out, n_nonfinite=n_nonfinite,
+        acceptance_rate=float(acceptance), ess=float(1 / (w**2).sum())), ""
+
+
 def abc_smc(models: Sequence[Model], observed, *, summary: Callable[[np.ndarray], np.ndarray],
             weights, n_particles: int, rng: np.random.Generator, n_generations: int | None = None,
             schedule: Sequence[float] | None = None, quantile: float = 0.5,
             model_prior: Sequence[float] | None = None, kernel_scale: float = 2.0,
-            min_acceptance: float = 0.0, batch_size: int | None = None,
+            min_acceptance: float = 0.0, min_bank_hits: int = 0, batch_size: int | None = None,
             max_simulations: int | None = None) -> ABCResult:
     """ABC-SMC over models and their parameters; see the module docstring.
 
     observed: the observed data (passed through `summary`). Give either `schedule` (eps_0 >
     eps_1 > ..., frozen in Stage 0) or `n_generations` (adaptive, eps_0 = inf, then the weighted
-    `quantile` of the previous distances).
+    `quantile` of the previous distances). `max_simulations` counts proposals (simulated or
+    outside the prior support).
     """
     observed_summary = np.asarray(summary(observed), dtype=float)
     weights = np.asarray(weights, dtype=float)
@@ -349,10 +403,15 @@ def abc_smc(models: Sequence[Model], observed, *, summary: Callable[[np.ndarray]
         n_gen = int(n_generations)
         if n_gen < 1 or not 0 < quantile < 1:
             raise ValueError("n_generations >= 1 and 0 < quantile < 1")
-    if n_particles < 2 or kernel_scale <= 0:
-        raise ValueError("n_particles >= 2 and kernel_scale > 0")
+    if n_particles < 2 or kernel_scale <= 0 or min_bank_hits < 0:
+        raise ValueError("n_particles >= 2, kernel_scale > 0 and min_bank_hits >= 0")
     batch = int(batch_size or n_particles)
     budget = np.inf if max_simulations is None else int(max_simulations)
+    settings = dict(n_particles=n_particles, n_generations=n_generations,
+                    schedule=None if schedule is None else list(schedule), quantile=quantile,
+                    kernel_scale=kernel_scale, min_acceptance=min_acceptance,
+                    min_bank_hits=min_bank_hits, batch_size=batch,
+                    max_simulations=max_simulations, model_prior=prior.tolist())
     M = len(models)
     gens: list[Generation] = []
     kernels = [None] * M
@@ -368,11 +427,11 @@ def abc_smc(models: Sequence[Model], observed, *, summary: Callable[[np.ndarray]
             if not eps < prev.epsilon:
                 stop = "tolerance stalled"
                 break
-        spent = sum(g.n_simulations for g in gens)
-        gen = _generation(models, prior, kernels, eps, n_particles, batch, summary,
-                          observed_summary, weights, rng, budget - spent)
+        spent = sum(g.n_simulations + g.n_outside for g in gens)
+        gen, reason = _generation(models, prior, kernels, eps, n_particles, batch, summary,
+                                  observed_summary, weights, rng, budget - spent, min_bank_hits)
         if gen is None:
-            stop = "max_simulations"
+            stop = reason
             break
         gens.append(gen)
         if gen.acceptance_rate < min_acceptance:
@@ -389,7 +448,7 @@ def abc_smc(models: Sequence[Model], observed, *, summary: Callable[[np.ndarray]
         raise RuntimeError(f"no generation completed ({stop})")
     return ABCResult(model_names=names, model_prior=dict(zip(names, prior.tolist())),
                      observed_summary=observed_summary, summary_weights=weights,
-                     summary=summary, generations=gens, stop_reason=stop)
+                     summary=summary, settings=settings, generations=gens, stop_reason=stop)
 
 
 def posterior_predictive(result: ABCResult, model: Model, *, n: int,

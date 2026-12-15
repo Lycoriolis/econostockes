@@ -31,9 +31,18 @@ rates s = log(lambda) per quarter, relaxation times -1/Re(s) and periods 2 pi/|I
 means A has a real principal logarithm G (A = expm(G)), which holds when no eigenvalue lies on
 the closed negative real axis. (Culver 1966: a non-principal real logarithm also exists when
 every negative real eigenvalue has Jordan blocks in pairs; that needs exactly repeated negative
-eigenvalues, which an estimated operator does not have.) Under small flow-to-stock feedback the
-reciprocal fluid law gives real roots (spec §6), so complex pairs point to non-reciprocal
-circulation or long inertia.
+eigenvalues, which an estimated operator does not have.)
+
+Reading the report. Under small flow-to-stock feedback the reciprocal fluid law has real roots
+(spec §6), but the DMDc estimate of J's operator does not inherit them: a Darcy flow of a noisy
+stock carries near-unit moving-average noise, J_t = ((1-g)I + kappa L) J_t-1 + ... + e_t -
+(1-g) e_t-1, which biases the one-delay operator and produces complex pairs (the tests'
+reciprocal path-graph world, with no circulation and no inertia, gave 2 complex pairs and
+moduli 0.11-0.50 against law eigenvalues 0.6-0.97). So the data's complex pairs, negative real
+eigenvalues or embeddability prove nothing alone. `spectral_reference` applies the same
+estimator to model rollouts or surrogates and reports where the data verdict falls in their
+distribution; only a data value outside that distribution is evidence (for instance of
+non-reciprocal circulation or long inertia when the reference model has neither).
 
 Distances (`operator_distance`):
 - "frobenius": ||A_a - A_b||_F in sector coordinates; sees which sector does what, so a
@@ -67,9 +76,10 @@ from econostockes.discovery.nulls import NullTest, null_test
 N_SECTORS = 8
 DISTANCES = ("frobenius", "procrustes", "spectral")
 
-__all__ = ["DISTANCES", "DMDcFit", "ONES_COMPLEMENT", "SpectralReport", "fit_dmdc",
-           "member_operators", "ones_complement_basis", "operator_distance",
-           "project_ones_complement", "spectral_report", "surrogate_operator_test"]
+__all__ = ["DISTANCES", "DMDcFit", "ONES_COMPLEMENT", "SpectralReference", "SpectralReport",
+           "fit_dmdc", "member_operators", "ones_complement_basis", "operator_distance",
+           "project_ones_complement", "spectral_reference", "spectral_report",
+           "surrogate_operator_test"]
 
 
 def ones_complement_basis(n: int = N_SECTORS) -> np.ndarray:
@@ -270,6 +280,50 @@ def spectral_report(fit_or_operator, *, imag_tol: float = 1e-9) -> SpectralRepor
                           n_negative_real=int(negative.sum()),
                           n_unstable=int((np.abs(eig) >= 1).sum()), embeddable=embeddable,
                           generator=generator)
+
+
+@dataclass(frozen=True, eq=False)
+class SpectralReference:
+    """The data's spectral verdict against the same estimator on reference fits.
+
+    Arrays have one entry per reference fit (model rollouts or surrogates, each fitted alone
+    exactly like the data). p values are upper-tail rank p values,
+    (1 + #{reference >= data}) / (n + 1); `embeddable_share` is the share of embeddable
+    references. eigenvalues (n, k) are sorted by modulus like the data's.
+    """
+
+    observed: SpectralReport
+    n_complex_pairs: np.ndarray
+    n_negative_real: np.ndarray
+    n_unstable: np.ndarray
+    embeddable: np.ndarray
+    eigenvalues: np.ndarray
+    p_complex_pairs: float
+    p_negative_real: float
+    embeddable_share: float
+
+
+def spectral_reference(observed: DMDcFit, references: Sequence[DMDcFit], *,
+                       imag_tol: float = 1e-9) -> SpectralReference:
+    """Where the data's complex pairs, negative roots and embeddability fall among references."""
+    if len(references) < 2:
+        raise ValueError("need at least 2 reference fits")
+    if any(r.A.shape != observed.A.shape for r in references):
+        raise ValueError("reference fits must have the data fit's shape (same delays and rank)")
+    obs = spectral_report(observed, imag_tol=imag_tol)
+    reps = [spectral_report(r, imag_tol=imag_tol) for r in references]
+    n = len(reps)
+    cp = np.array([r.n_complex_pairs for r in reps])
+    neg = np.array([r.n_negative_real for r in reps])
+    rank_p = lambda ref, val: float((1 + (ref >= val).sum()) / (n + 1))
+    return SpectralReference(
+        observed=obs, n_complex_pairs=cp, n_negative_real=neg,
+        n_unstable=np.array([r.n_unstable for r in reps]),
+        embeddable=np.array([r.embeddable for r in reps]),
+        eigenvalues=np.array([r.eigenvalues for r in reps]),
+        p_complex_pairs=rank_p(cp, obs.n_complex_pairs),
+        p_negative_real=rank_p(neg, obs.n_negative_real),
+        embeddable_share=float(np.mean([r.embeddable for r in reps])))
 
 
 # --- distances between operators ----------------------------------------------------------------

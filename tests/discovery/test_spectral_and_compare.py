@@ -34,6 +34,7 @@ from econostockes.discovery.spectral import (
     fit_dmdc,
     operator_distance,
     project_ones_complement,
+    spectral_reference,
     spectral_report,
     surrogate_operator_test,
 )
@@ -213,7 +214,9 @@ def test_operator_distance_of_a_fit_to_itself_is_zero_and_relabelling_is_seen_on
 def test_operator_distance_detects_a_scrambled_topology():
     """Data: one fluidnet path on a path graph. Models: 5 same-topology batches (other seeds)
     and 5 batches on rewired graphs (same edge weights, random pairs). Criterion fixed in
-    advance: every scrambled distance exceeds every same-topology distance."""
+    advance: every scrambled distance exceeds every same-topology distance (frobenius with
+    inputs). The spectral distance is reported only (ruling R27): it separated by a hair
+    (0.065 vs 0.064), which is not a property to assert."""
     inputs = fluid_inputs()
     path = path_conductance()
     data = fit_dmdc(fluid_inflows(1, conductance=path)[0], inputs, delays=1)
@@ -227,10 +230,32 @@ def test_operator_distance_detects_a_scrambled_topology():
         d_same = [operator_distance(data, m, kind=kind, include_input=inc) for m in same]
         d_scr = [operator_distance(data, m, kind=kind, include_input=inc) for m in scrambled]
         print(f"\n{kind}: same topology {np.round(d_same, 3)}, scrambled {np.round(d_scr, 3)}")
-        assert min(d_scr) > max(d_same)
+        if kind == "frobenius":
+            assert min(d_scr) > max(d_same)
     rep = spectral_report(data)
     print(f"data operator: |eig| {np.round(np.abs(rep.eigenvalues), 3)}, complex pairs "
           f"{rep.n_complex_pairs}, negative real {rep.n_negative_real}, embeddable {rep.embeddable}")
+
+
+def test_spectral_reference_reads_the_data_verdict_against_model_rollouts():
+    """The data's complex pairs etc. against the same estimator on 30 single rollouts of the
+    same reciprocal Darcy model (no circulation, no inertia). Declared beforehand: the data,
+    drawn from that model, is not in the upper 5 % tail of complex pairs."""
+    inputs = fluid_inputs()
+    path = path_conductance()
+    data = fit_dmdc(fluid_inflows(1, conductance=path)[0], inputs, delays=1)
+    rollouts = fluid_inflows(300, conductance=path, batch=30)
+    refs = [fit_dmdc(r, inputs, delays=1) for r in rollouts]
+    ref = spectral_reference(data, refs)
+    print(f"\ncomplex pairs: data {ref.observed.n_complex_pairs}, references "
+          f"{np.bincount(ref.n_complex_pairs).tolist()} (counts of 0, 1, ...), p "
+          f"{ref.p_complex_pairs:.3f}; negative real: data {ref.observed.n_negative_real}, p "
+          f"{ref.p_negative_real:.3f}; embeddable share {ref.embeddable_share:.2f}")
+    assert ref.n_complex_pairs.shape == (30,) and ref.eigenvalues.shape == (30, 7)
+    assert ref.n_complex_pairs.max() > 0          # the reciprocal law's estimate has complex pairs
+    assert ref.p_complex_pairs > 0.05
+    with pytest.raises(ValueError, match="shape"):
+        spectral_reference(data, [fit_dmdc(r, inputs, delays=2) for r in rollouts[:3]])
 
 
 def phase_randomised(J, rng):
@@ -271,6 +296,19 @@ def test_summaries_are_scale_free_batched_and_nan_for_failed_members():
     np.testing.assert_allclose(out[[0, 2]], s[[0, 2]], atol=1e-12)
 
 
+def test_summaries_do_not_depend_on_sector_labels():
+    """R31: M4 has no Z.1 sector labels, so permuting the sectors leaves the vector unchanged."""
+    rng = np.random.default_rng(19)
+    A = 0.5 * np.eye(N) + 0.2 * rng.normal(size=(N, N)) / np.sqrt(N)
+    J = np.zeros((300, N))
+    for t in range(1, 300):
+        J[t] = A @ J[t - 1] + rng.normal(scale=np.linspace(0.5, 2.0, N))
+    s = flow_summaries(J)
+    for _ in range(3):
+        perm = rng.permutation(N)
+        np.testing.assert_allclose(flow_summaries(J[:, perm]), s, atol=1e-10)
+
+
 def test_summaries_recover_planted_persistence_roots_and_operator_moduli():
     rng = np.random.default_rng(10)
     n = 20000
@@ -282,15 +320,15 @@ def test_summaries_recover_planted_persistence_roots_and_operator_moduli():
         x[t] = a1 * x[t - 1] + a2 * x[t - 2] + e[t]
     names = summary_names()
     s = dict(zip(names, flow_summaries(x)))
-    mod = [s[f"ar2_modulus_{i}"] for i in range(N)]
-    ang = [s[f"ar2_angle_{i}"] for i in range(N)]
+    mod = [s[f"ar2_modulus_r{i}"] for i in range(N)]
+    ang = [s[f"ar2_angle_r{i}"] for i in range(N)]
     print(f"\nAR(2) moduli {np.round(mod, 3)}, angles {np.round(ang, 3)}")
     np.testing.assert_allclose(mod, r, atol=0.03)
     np.testing.assert_allclose(ang, w, atol=0.03)
     phi = 0.7
     y = ar1(rng, (n, N), phi)
     s = dict(zip(names, flow_summaries(y)))
-    np.testing.assert_allclose([s[f"lag1_autocorr_{i}"] for i in range(N)], phi, atol=0.03)
+    np.testing.assert_allclose([s[f"lag1_autocorr_r{i}"] for i in range(N)], phi, atol=0.03)
     np.testing.assert_allclose(relaxation_times(y), -1 / np.log(phi), rtol=0.1)
     k = N - 1
     Q = linalg.qr(rng.normal(size=(k, k)))[0]
@@ -372,6 +410,73 @@ def test_model_probabilities_match_the_analytic_bayes_factor_for_a_simulator_or_
     np.testing.assert_allclose(res.bayes_factor("zero", "free"), p_sim / (1 - p_sim))
 
 
+@pytest.mark.slow
+def test_model_probabilities_are_not_inflated_by_a_prior_bound():
+    """R28. Same likelihood y ~ N(theta, 0.2^2), observed y = 0. A: theta ~ U(0, 1), whose
+    posterior sits on the bound; B: theta ~ U(-1, 1). Analytic P(A) = 0.5 (to 3e-7). Redrawing
+    out-of-support proposals gave 0.56 (review). Seeds and tolerance declared beforehand:
+    |P(A) - analytic| < 0.03 on each of seeds 21, 22, 23."""
+    sig = 0.2
+    sim = lambda th, rng: th + rng.normal(scale=sig, size=th.shape)
+    A = SimulatorModel("A", Prior(("t",), (stats.uniform(0, 1),)), sim)
+    B = SimulatorModel("B", Prior(("t",), (stats.uniform(-1, 2),)), sim)
+    eA = stats.norm.cdf(1 / sig) - 0.5
+    eB = (stats.norm.cdf(1 / sig) - stats.norm.cdf(-1 / sig)) / 2
+    truth = eA / (eA + eB)
+    got = []
+    for seed in (21, 22, 23):
+        res = abc_smc([A, B], np.array([0.0]), summary=identity_summary, weights=np.ones(1),
+                      n_particles=3000, n_generations=8, quantile=0.5,
+                      rng=np.random.default_rng(seed))
+        got.append(res.model_probabilities["A"])
+        outside = sum(g.n_outside for g in res.generations)
+    print(f"\nanalytic P(A) {truth:.4f}; ABC {np.round(got, 4)}; final eps "
+          f"{res.epsilons[-1]:.4f}; out-of-support proposals (last seed) {outside}")
+    assert outside > 0
+    assert np.all(np.abs(np.array(got) - truth) < 0.03)
+
+
+def test_every_accepted_particle_is_kept_whatever_the_model_order():
+    """Two identical models at a tolerance almost every proposal meets, with batches much
+    larger than n_particles: cutting at n_particles used to keep only the first-listed model."""
+    a = gaussian_mean_model(25, 3.0, 1)
+    a, b = SimulatorModel("a", a.prior, a.simulate), SimulatorModel("b", a.prior, a.simulate)
+    res = abc_smc([a, b], np.array([0.3]), summary=identity_summary, weights=np.ones(1),
+                  n_particles=50, schedule=[100.0, 50.0], batch_size=1000,
+                  rng=np.random.default_rng(24))
+    counts = np.bincount(res.final.model_index, minlength=2)
+    print(f"\nparticles per model {counts.tolist()}, P {res.model_probabilities}")
+    assert counts.min() >= 400
+    assert abs(res.model_probabilities["a"] - 0.5) < 0.05
+
+
+def test_a_realistic_bank_has_exact_evidence_and_a_hit_floor():
+    """R30. A 300-row, 10-D bank against a simulator of the same distribution (true P = 0.5).
+    The bank's evidence is exactly hits / 300, and generations with fewer than 20 distinct
+    bank rows within eps are refused. Declared beforehand on seeds 300-304: every final
+    generation has >= 20 hits, each |P(bank) - 0.5| < 0.2 and their mean |P - 0.5| < 0.1."""
+    K = 10
+    sim = SimulatorModel("sim", Prior((), ()), lambda th, rng: rng.normal(size=(len(th), K)))
+    probs, hits = [], []
+    for seed in range(300, 305):
+        rng = np.random.default_rng(seed)
+        bank = BankModel("bank", rng.normal(size=(300, K)))
+        res = abc_smc([sim, bank], rng.normal(size=K), summary=identity_summary,
+                      weights=np.ones(K), n_particles=400, n_generations=16, quantile=0.5,
+                      min_acceptance=0.005, min_bank_hits=20, rng=np.random.default_rng(seed))
+        g = res.final
+        d = weighted_distance(bank.summaries, res.observed_summary, np.ones(K))
+        assert g.bank_hits["bank"] == (d <= g.epsilon).sum()
+        assert g.evidence["bank"] == g.bank_hits["bank"] / 300
+        probs.append(g.model_probabilities["bank"])
+        hits.append(g.bank_hits["bank"])
+        print(f"\nseed {seed}: P(bank) {probs[-1]:.3f}, hits {hits[-1]}, eps {g.epsilon:.3f}, "
+              f"stop {res.stop_reason}, generations {len(res.generations)}")
+    dev = np.abs(np.array(probs) - 0.5)
+    assert min(hits) >= 20
+    assert dev.max() < 0.2 and dev.mean() < 0.1
+
+
 def test_abc_takes_a_fixed_tolerance_schedule_and_reports_each_generation():
     null, alt = two_gaussian_models(25, 1.0)
     res = abc_smc([null, alt], np.array([0.3]), summary=identity_summary, weights=np.ones(1),
@@ -383,6 +488,23 @@ def test_abc_takes_a_fixed_tolerance_schedule_and_reports_each_generation():
         assert np.all(gen.distances <= gen.epsilon)
     pp = posterior_predictive(res, alt, n=50, rng=np.random.default_rng(16))
     assert pp.shape == (50, 1)
+    assert res.settings["schedule"] == [1.0, 0.3, 0.1] and res.settings["n_particles"] == 300
+    assert res.settings["kernel_scale"] == 2.0 and res.settings["batch_size"] == 300
+
+
+def test_bayes_factor_with_a_zero_probability_is_explicit():
+    from econostockes.discovery.compare import ABCResult, Generation
+    def result(probs):
+        g = Generation(epsilon=1.0, model_index=np.zeros(1, int), theta=[np.empty((1, 0))] * 2,
+                       weights=np.ones(1), distances=np.zeros(1), model_probabilities=probs,
+                       evidence={}, n_proposals={}, bank_hits={}, n_simulations=1, n_outside=0,
+                       n_nonfinite=0, acceptance_rate=1.0, ess=1.0)
+        return ABCResult(model_names=["a", "b"], model_prior={"a": 0.5, "b": 0.5},
+                         observed_summary=np.zeros(1), summary_weights=np.ones(1),
+                         summary=identity_summary, settings={}, generations=[g])
+    assert result({"a": 1.0, "b": 0.0}).bayes_factor("a", "b") == np.inf
+    assert result({"a": 0.0, "b": 1.0}).bayes_factor("a", "b") == 0.0
+    assert np.isnan(result({"a": 0.0, "b": 0.0}).bayes_factor("a", "b"))
 
 
 def test_abc_refuses_inconsistent_inputs():
@@ -501,6 +623,13 @@ M3 = SimulatorModel("M3", Prior(("a", "d"), (stats.uniform(-0.5, 1.45), stats.un
 # distance of same-parameter rollouts. A diagnostic run showed P(true) rising as eps shrinks
 # (0.907 and 1.000 at 0.5 % acceptance), so the stop rule was changed to the acceptance rule
 # after seeing that. The ABC machinery itself is checked against analytic answers above.
+# Fix round 1 (rulings R28, R29, R31): the evidence estimator, out-of-support handling and the
+# sector-label-free summaries changed, and the gate is re-run on fresh seeds and fresh
+# parameters, declared here before the run and never used in any diagnostic: pilot seed 5031,
+# data seed 5041, ABC seed 5042, calibration seeds 5043 / 5044, worlds FRESH_WORLDS. The
+# result is reported whatever it is; a failure is marked xfail(strict), nothing is retuned.
+# (The earlier gate values, 0.907 / 0.9996, came from seeds 31 / 41 / 42 and worlds
+# (-0.3, -1.0) / (0.6, 0.5), the same ones the stop rule was chosen on.)
 ABC_SETTINGS = dict(summary=flow_summaries, n_particles=400, n_generations=16, quantile=0.5,
                     min_acceptance=0.005)
 # Calibrating one model alone for Criterion A keeps the original 6 generations (cheaper).
@@ -511,7 +640,7 @@ CALIBRATION = dict(summary=flow_summaries, n_particles=400, n_generations=6, qua
 def pilot():
     """Pooled prior-predictive pilot summaries of both models (Stage 0 procedure: fixed before
     the observed data are used); failed rollouts dropped."""
-    rng = np.random.default_rng(31)
+    rng = np.random.default_rng(5031)
     p = np.vstack([flow_summaries(m.simulate(m.prior.sample(300, rng), rng)) for m in (M1, M3)])
     return p[np.isfinite(p).all(axis=1)]
 
@@ -523,18 +652,18 @@ def pilot_weights():
 
 def observed_world(truth, theta):
     model = M1 if truth == "M1" else M3
-    return model, model.simulate(np.array([theta]), np.random.default_rng(41))[0]
+    return model, model.simulate(np.array([theta]), np.random.default_rng(5041))[0]
 
 
-WORLDS = [("M1", (-0.3, -1.0)), ("M3", (0.6, 0.5))]
+FRESH_WORLDS = [("M1", (-0.45, -0.3)), ("M3", (0.3, 1.2))]
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("truth, theta", WORLDS)
+@pytest.mark.parametrize("truth, theta", FRESH_WORLDS)
 def test_abc_model_choice_puts_more_than_80_percent_on_the_true_model(truth, theta):
     model, observed = observed_world(truth, theta)
     weights = pilot_weights()
-    res = abc_smc([M1, M3], observed, weights=weights, rng=np.random.default_rng(42),
+    res = abc_smc([M1, M3], observed, weights=weights, rng=np.random.default_rng(5042),
                   **ABC_SETTINGS)
     probs = res.model_probabilities
     print(f"\ntruth {truth} {theta}: P = {probs}; eps {np.round(res.epsilons, 3)}; "
@@ -550,7 +679,7 @@ ANGLES = np.array([n.startswith("ar2_angle") for n in summary_names()])
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("truth, theta", WORLDS)
+@pytest.mark.parametrize("truth, theta", FRESH_WORLDS)
 def test_criterion_a_scores_prefer_the_true_model(truth, theta):
     """Each model calibrated alone by ABC, then the MMD of the observed summary vector against
     its posterior predictive, with its q95 envelope, and the Gaussian log score.
@@ -562,7 +691,9 @@ def test_criterion_a_scores_prefer_the_true_model(truth, theta):
     (2) the log score leaves out the eight AR(2) angles: with only real roots they are a point
     mass at 0 and the Gaussian covariance was singular (M3 data). (3) The wrong model's MMD
     being outside its envelope is reported, not asserted: the first run had M3 inside its
-    envelope on M1 data (MMD^2 0.664 vs 0.703, p 0.086).
+    envelope on M1 data (MMD^2 0.664 vs 0.703, p 0.086). (4) Fix round 1 (R27): the MMD
+    ordering true < wrong (0.0742 vs 0.0753 on M3 data) is reported, not asserted; fresh seeds
+    and worlds as declared above.
     """
     _, observed = observed_world(truth, theta)
     weights = pilot_weights()
@@ -570,9 +701,9 @@ def test_criterion_a_scores_prefer_the_true_model(truth, theta):
     s_obs = flow_summaries(observed)
     checks = {}
     for m in (M1, M3):
-        alone = abc_smc([m], observed, weights=weights, rng=np.random.default_rng(43),
+        alone = abc_smc([m], observed, weights=weights, rng=np.random.default_rng(5043),
                         **CALIBRATION)
-        pp = posterior_predictive(alone, m, n=300, rng=np.random.default_rng(44))
+        pp = posterior_predictive(alone, m, n=300, rng=np.random.default_rng(5044))
         pp = pp[np.isfinite(pp).all(axis=1)]
         mm = mmd_check(s_obs, pp, bandwidth=h, weights=weights, quantile=0.95)
         ls = gaussian_log_score(s_obs, pp, weights=np.where(ANGLES, 0.0, weights), shrinkage=0.1)
@@ -580,6 +711,6 @@ def test_criterion_a_scores_prefer_the_true_model(truth, theta):
         print(f"\n{truth} data, {m.name}: MMD^2 {mm.value:.4f} vs envelope {mm.envelope:.4f} "
               f"(p {mm.p_value:.3f}, outside {mm.outside}); log score {ls:.1f}; bandwidth {h:.3f}")
     wrong = "M3" if truth == "M1" else "M1"
+    print(f"MMD^2 true {checks[truth][0].value:.4f} vs wrong {checks[wrong][0].value:.4f}")
     assert not checks[truth][0].outside
-    assert checks[truth][0].value < checks[wrong][0].value
     assert checks[truth][1] > checks[wrong][1]

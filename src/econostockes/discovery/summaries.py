@@ -6,14 +6,23 @@ data, to fluidnet and VARX rollouts and to the agent-model bank (M4 enters as su
 Every entry is unchanged when J is multiplied by a positive constant, so a model in other units
 (the agent model) is compared on shape, not on scale. Nothing is Darcy-specific.
 
+Sector-label free (ruling R31): the agent model M4 has eight nodes but no Z.1 sector labels
+(spec §9), so no entry may depend on which column is which sector. Per-sector quantities are
+therefore sorted across sectors (their distribution, not their owners); the DMD eigenvalues and
+the cross-correlation norms are invariant to a relabelling already (a sector permutation acts
+on the 1-perp subspace as an orthogonal similarity). Permuting the columns of J leaves the
+vector unchanged. Sector-specific comparisons belong to the spectral check (`spectral`), not
+here.
+
 Per member, with x_i = J_i minus its mean over the sample:
-- lag1_autocorr_i (8): lag-1 autocorrelation sum x_t x_t-1 / sum x_t^2, the per-sector
-  relaxation summary. The relaxation time is -1/ln(r1) when 0 < r1 < 1 (`relaxation_times`);
+- lag1_autocorr_r (8): lag-1 autocorrelations sum x_t x_t-1 / sum x_t^2 of the sectors,
+  sorted in decreasing order (r = rank): the distribution of per-sector relaxation. The relaxation time is -1/ln(r1) when 0 < r1 < 1 (`relaxation_times`);
   the summary keeps r1 itself because an anti-persistent flow (r1 <= 0, as a Darcy flow of a
   noisy stock gives) has no relaxation time.
-- ar2_modulus_i, ar2_angle_i (16): the root of largest modulus of the per-sector AR(2)
+- ar2_modulus_r, ar2_angle_r (16): the root of largest modulus of each sector's AR(2)
   x_t = a0 + a1 x_t-1 + a2 x_t-2 (OLS); modulus and |argument| in [0, pi] (0 for a positive
-  real root, pi for a negative one). Together over sectors: the AR(2) root distribution.
+  real root, pi for a negative one). Sectors sorted by decreasing modulus, each angle kept with
+  its modulus: the AR(2) root distribution.
 - dmd_real_j, dmd_imag_j (7 + 7): real parts and |imaginary parts| of the eigenvalues of the
   one-delay DMD operator of the 1-perp projection (`spectral.member_operators`, intercept, no
   inputs, since the agent model has no Z.1 inputs), sorted by modulus. A weighted Euclidean
@@ -45,8 +54,8 @@ __all__ = ["SUMMARY_LAGS", "flow_summaries", "relaxation_times", "summary_names"
 
 def summary_names(lags: Sequence[int] = SUMMARY_LAGS) -> list[str]:
     n, k = N_SECTORS, N_SECTORS - 1
-    return ([f"lag1_autocorr_{i}" for i in range(n)] + [f"ar2_modulus_{i}" for i in range(n)]
-            + [f"ar2_angle_{i}" for i in range(n)] + [f"dmd_real_{j}" for j in range(k)]
+    return ([f"lag1_autocorr_r{i}" for i in range(n)] + [f"ar2_modulus_r{i}" for i in range(n)]
+            + [f"ar2_angle_r{i}" for i in range(n)] + [f"dmd_real_{j}" for j in range(k)]
             + [f"dmd_imag_{j}" for j in range(k)] + ["cross_corr_lag0_rms"]
             + [f"cross_corr_lag{lag}_rms" for lag in lags])
 
@@ -109,6 +118,10 @@ def flow_summaries(J: np.ndarray, *, lags: Sequence[int] = SUMMARY_LAGS) -> np.n
             order = np.argsort(-np.abs(eig), axis=1, kind="stable")
             eig = np.take_along_axis(eig, order, axis=1)
             cross = _cross(x, lags)
+        r1 = -np.sort(-r1, axis=1)
+        by_mod = np.argsort(-mod, axis=1, kind="stable")
+        mod = np.take_along_axis(mod, by_mod, axis=1)
+        ang = np.take_along_axis(ang, by_mod, axis=1)
         out[good] = np.hstack([r1, mod, ang, eig.real, np.abs(eig.imag), cross])
     return out[0] if single else out
 
