@@ -1,0 +1,46 @@
+{
+ "git_sha": "d66df83b2e9d4ebb66ed534010a5c01ec8adfdee",
+ "git_dirty": false,
+ "workers": 4,
+ "seconds_per_400_simulations": {
+  "M1": 0.46677682033381035,
+  "M2": 0.47074948199951905
+ },
+ "m3_bank_seconds": 66.6182186090009,
+ "calibration_seconds": 0.758842093997373,
+ "worlds": [
+  {
+   "truth": "M1",
+   "seconds": 5.549730124999769,
+   "n_generations": 2,
+   "n_simulations": 1093,
+   "stop_reason": "min_bank_hits"
+  },
+  {
+   "truth": "M2",
+   "seconds": 4.996832940996683,
+   "n_generations": 2,
+   "n_simulations": 1116,
+   "stop_reason": "min_bank_hits"
+  },
+  {
+   "truth": "M3",
+   "seconds": 12.269336938003107,
+   "n_generations": 2,
+   "n_simulations": 1828,
+   "stop_reason": "min_bank_hits"
+  },
+  {
+   "truth": "M4",
+   "seconds": 9.179988890002278,
+   "n_generations": 3,
+   "n_simulations": 2883,
+   "stop_reason": "min_bank_hits"
+  }
+ ],
+ "worlds_wall_seconds": 13.772328003997245,
+ "stage0b_extrapolated_hours": 0.056773954133000896,
+ "criterion_b_seconds_per_origin_at_full_paths_upper": 6.899474486090185,
+ "compare_extrapolated_hours": 0.09665751680681145,
+ "note": "Stage 0b: calibration + M3 bank (built twice: 0b and compare) + 32 worlds / workers x mean world time x 1.1; compare: the slowest pilot world + 39 origins (one origin's time scaled to the full paths, an upper bound)"
+}
