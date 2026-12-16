@@ -1,0 +1,2 @@
+{"time": "2026-12-16T11:19:31+00:00", "git_sha": "7cae059bb9f025887a2fffb8e676c164170e36b0", "event": "loading the holdout panel (allow_holdout=True)"}
+{"time": "2026-12-16T11:19:49+00:00", "event": "written", "path": "results/discovery/holdout_results.json", "sha256": "sha256:7881396edd0c730c41e806a6b669b97852f6decb06ef416351d4ffdc49336653"}
