@@ -64,9 +64,13 @@ def load_frozen(path: pathlib.Path = CONFIG_PATH, *, pinned: str = fd.FROZEN_CHE
     if not verify_checksum(cfg):
         raise RuntimeError(f"{path}: checksum mismatch (the file was changed after freezing); "
                            "refusing to run")
-    if stage0a_checksum(cfg) != pinned:
-        raise RuntimeError(f"{path}: checksum {stage0a_checksum(cfg)} is not the frozen config "
-                           f"{pinned}; refusing to run")
+    try:
+        got = stage0a_checksum(cfg)
+    except RuntimeError as err:
+        got = f"(none: {err})"
+    if got != pinned:
+        raise RuntimeError(f"{path}: checksum {got} is not the frozen config {pinned}; "
+                           "refusing to run")
     if cfg.get("config_version") != fd.FROZEN_CONFIG_VERSION:
         raise RuntimeError(f"config version {cfg.get('config_version')} is not "
                            f"{fd.FROZEN_CONFIG_VERSION}")
