@@ -794,7 +794,8 @@ def input_dsa(frozen: Frozen, sims: dict, observed_J, observed_u) -> dict:
         out[k] = rec
     return {"models": out, "delays": d, "rank": r, "inputs": hd.INPUT_DSA["inputs"],
             "observed_eigenvalues_abs_with_input": np.abs(obs_in.eigenvalues),
-            "note": "descriptive only (R47); no verdict rides on it"}
+            "note": "descriptive only (R47); no verdict rides on it",
+            "rehearsal_finding": hd.INPUT_DSA["rehearsal_finding"]}
 
 
 # --- scoring ------------------------------------------------------------------------------------
@@ -843,7 +844,8 @@ def summary(scored: dict) -> dict:
     return {"criterion_b_passes": {m: b["beats"][m]["passes"] for m in ("M1", "M2")},
             "criterion_a_passes": {m: a["verdicts"][m]["passes"] for m in ("M1", "M2")},
             "mmd_verdicts": {m: a["scores"][m].get("verdict") for m in ("M1", "M2", "M3", "M4")},
-            "beats_the_agent_model": {m: a["verdicts"][m]["passes"] for m in ("M1", "M2")},
+            "criterion_a_against_M4": {m: a["verdicts"][m]["against"]["M4"]
+                                       for m in ("M1", "M2")},
             "overall": {m: (None if a["verdicts"][m]["passes"] is None else
                             bool(a["verdicts"][m]["passes"] and b["beats"][m]["passes"]))
                         for m in ("M1", "M2")},

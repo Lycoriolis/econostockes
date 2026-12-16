@@ -155,7 +155,15 @@ ROLE_MODELS = ("M1", "M2", "rung1", "rung1_heat", "rung2_circulation", "rung2_me
 
 INPUT_DSA = dict(kinds_with_input=("procrustes", "spectral"),
                  kinds_input_blind=("procrustes", "spectral"), n_starts=8, seed=0,
-                 inputs="u_t = (S_t (8), 1 / spread_t)")
+                 inputs="u_t = (S_t (8), 1 / spread_t)",
+                 rehearsal_finding=(
+                     "found by the rehearsal (in-sample window 2003Q2-2014Q4) and disclosed, "
+                     "not acted on: at 47 quarters the observed DMDc input operator B is "
+                     "ill-conditioned (Frobenius norm 88.8, against 0.93 on the 246 fit "
+                     "quarters, frozen delays 5 and rank 10), so the with-input Procrustes "
+                     "distance is dominated by |B_observed| and nearly equal across models "
+                     "(rehearsal 88.72 / 88.74 / 88.76 for M1 / M2 / M3); the input-blind and "
+                     "spectral distances are the informative ones. Settings unchanged (R48.6)"))
 
 # Quick mode (synthetic tests only; never written to results/discovery).
 QUICK = dict(n_paths=16, predictive_draws=40, m3_rows=12, m4_rows=12)
