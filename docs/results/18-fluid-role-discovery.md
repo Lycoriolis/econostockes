@@ -9,8 +9,9 @@ fit window 1953Q3–2014Q4 and, once, on the 47 holdout quarters 2015Q1–2026Q3
 
 The design is `docs/superpowers/specs/2026-12-13-fluid-role-discovery-design.md`, cited as
 "spec §6" and so on. The plan is `docs/superpowers/plans/2026-12-13-fluid-role-discovery-plan.md`.
-The work ledger, which holds the controller rulings R1–R48 and the owner decisions, is
-`.superpowers/sdd/2026-12-13-fluid-role-discovery-plan/progress.md`.
+The controller rulings R1–R48 and the owner decisions, cited below and in the code by number
+and date, are copied word for word from the work ledger into the tracked file
+`docs/results/18-fluid-role-discovery-decisions.md`. The ledger itself is not in the repository.
 
 **Where the numbers come from.** Every measured number below is read from one of these committed
 JSON files. `results/` is git-ignored, so each file was committed with `git add -f`.
@@ -39,7 +40,8 @@ GDP a quarter.
 **In short.** No fluid term passed the four-test gate on 1953–2014. φ, c and T are empty, so
 the "discovered" model M1 is nearly trivial: sector intercepts, one uniform conductance and a
 constant temperature. Circulation could not be separated from the sector intercepts. Inertia
-passed only the first test. Nonlinear drag passed nothing that matters. Rung 1 (Darcy flow) is
+passed only the first test. Of the nonlinear drag laws, Forchheimer passed no test and Carreau
+passed only test 4. Rung 1 (Darcy flow) is
 the nearest miss: it passes tests 1, 2 and 4 and fails test 3, the forecast test. In the
 whole-model comparison, the Darcy model with κρ feedback (M2) did not beat the matched VARX (M3)
 on the fit window under either criterion. On the 47 holdout quarters, both fluid models beat the
@@ -47,10 +49,23 @@ random walk at every horizon, but M3 has lower J CRPS than both at every horizon
 fail Criterion B on the holdout**. On the holdout summary vector, **M2 passes Criterion A**: it
 is inside its envelope, with lower MMD and a higher log score than both M3 and the agent model
 M4. By the spec's own rule, Criterion A alone decides "beats the agent model", so **M2 beats the
-agent model on the holdout summary vector**. M1 fails Criterion A. Superiority needs both
-criteria, so **neither fluid model is superior**. The M2 pass rests on weak machinery: the MMD
-check has low power, both banks failed their Stage 0b adequacy check, and the ABC ran only one
-generation.
+agent model on the holdout summary vector**. It did not on the fit window, where M2 failed
+Criterion A. M1 fails Criterion A. Superiority needs both criteria, so **neither fluid model is
+superior**.
+
+**What M2's pass does and does not support.** M2 is not the discovered Darcy model:
+- **M2 is sector intercepts plus κρ.** Its only potential term is net financial worth / GDP
+  (`stage4_checkpoint.json` `models.M2.spec.phi_names`), and that contender failed all four
+  gate tests. The term that nearly passed, gross saving / GDP, is not in M2. M2's in-sample R²
+  on the 1⊥ projection is 0.030, against rung 1's 0.188.
+- **The test behind the pass was never calibrated at this length.** The power of Criterion A
+  (MMD and model confusion) was measured only on 246-quarter synthetic worlds, never at 47
+  quarters. Even at 246 quarters it was low: the wrong model fell outside its envelope in 42/95
+  pairs.
+- **The cross-check on the same window disagrees.** InputDSA ranks M2 below M1, M3 and the
+  single-sector null.
+- **The machinery was weak.** Both banks failed their Stage 0b adequacy check, and the ABC ran
+  only one generation.
 
 ## 1. What was asked
 
@@ -64,7 +79,7 @@ measured and that could come out absent (spec §5).
 | density ρ | stored stock / GDP | net financial worth / GDP; a fixed Z.1 state, entering φ through κρ |
 | source S | non-flow valuation forcing | measured revaluation + other volume change; a fixed Z.1 input |
 | potential φ | cross-sector pull | gross saving / GDP, net financial worth / GDP, leverage, lagged 4-quarter valuation return |
-| conductance c_ij ≥ 0 | ease of flow | 1 / Baa spread, pairwise mass, gravity weights |
+| conductance c_ij ≥ 0 | ease of flow | 1 / Baa spread, pairwise mass, gravity (pair mass / spread) |
 | temperature T ≥ 0 | edge noise | lagged turnover volatility, lagged valuation-return volatility |
 | inertia τ | relaxation lag (rung 3) | one scalar τ |
 | circulation W | antisymmetric non-gradient flow (rung 2) | W_ij = −W_ji |
@@ -75,11 +90,23 @@ Inflows J are built from the financial account for 8 sectors. A ninth, unmeasure
 closes the balance (owner decision, 2026-12-15, "Slack is a node"). Fitting uses 1953Q3–2014Q4:
 246 quarters, plus 1953Q2 for lags. Standardisation constants come from that window only.
 
+Two departures from the spec affect every verdict:
+- **The fit window has 246 target quarters, not the spec's 247** (R4). The Baa spread starts in
+  1953Q2, so spread at t − 1 does not exist for a 1953Q2 target.
+- **Some terms were fitted on shorter samples** (R16), because their series start later:
+  temperature from 1954Q1, strain memory from 1956Q1, inertia from 1953Q4.
+
+**Every conductance verdict holds under w_ij = 1 only.** The spec tests uniform edge weights
+w_ij = 1 against static Fed financial-accounts from-whom-to-whom (FWTW) weights. Ruling R17
+deferred that topology check to "a secondary check after the main fit", and it was never run.
+The third conductance candidate, "gravity", is pair mass × 1 / spread (contenders.py), not an
+FWTW weight.
+
 ## 2. Stage 0: what the pipeline can see (calibration on synthetic data)
 
 Stage 0a ran planted worlds that copy the real panel's structure (frozen_config.json `stage0a`).
-The real effect size, an SNR of 0.25, is the first cell of every sweep. All five SNR levels
-were feasible.
+The real effect size, an SNR of 0.25, is the first cell of every sweep except the temperature
+one, which ran at SNR 1.0 only. All five SNR levels were feasible.
 
 **Rung 1 (Darcy roles).** The inclusion threshold is 0.8. Selection counts at SNR 0.25, out of
 40 worlds: inv_spread 40, leverage_ratio 38, gross_saving_gdp 37. The null contenders
@@ -100,17 +127,24 @@ planted τ 0.5 is detected in 19/20 worlds and τ 0.25 in 14/20. With no inertia
 falsely detected in 4/20 worlds at SNR 0.25 and in 3/20 at SNR 0.5. At the higher SNRs τ_min
 is at the grid floor, 0.25.
 
-**Temperature.** A planted hot turnover term is selected in 20/20 worlds. With nothing planted,
-it is selected in 0/20.
+**Temperature (at SNR 1.0, not the real 0.25).** A planted hot turnover term is selected in
+20/20 worlds. With nothing planted, it is selected in 0/20.
 
-**Whole-model choice (Stage 0a, three models).** Argmax recovery out of 12 worlds: M1 7, M2 12,
-M3 11. 4 of the 12 M1 worlds went to M2. MMD power is low: the wrong model falls outside its
+**Whole-model choice (Stage 0a, three models).** These labels name Stage 0a's own models, which
+are not Stage 4's (`stage0a.model_choice.models`):
+- Stage 0a M1 = Darcy + κρ + edge noise + inertia τ;
+- Stage 0a M2 = Darcy + κρ + edge noise;
+- Stage 0a M3 = VARX(1).
+
+Argmax recovery out of 12 worlds: M1 7, M2 12, M3 11. 4 of the 12 M1 worlds went to M2. MMD power is low: the wrong model falls outside its
 envelope in 6/54 pairs, the true one in 1/36. The log score ranks the true model above the
 wrong one in 49/54 pairs.
 
 **Stage 0b (four models, 500-row banks; `stage0b`).** These are the frozen settings used in
 Stage 4: MMD bandwidth 9.604, 200 predictive draws, envelope quantile 0.95, shrinkage 0.1.
-Argmax recovery out of 8 worlds: M1 1.0, M2 0.375, M3 0.75, M4 0.625. MMD puts the wrong model
+These labels are Stage 4's models (section 4), and the worlds are 246 quarters long, as are
+Stage 0a's; neither stage measured power at the holdout's 47 quarters. Argmax recovery out of 8
+worlds: M1 1.0, M2 0.375, M3 0.75, M4 0.625. MMD puts the wrong model
 outside its envelope in 42/95 pairs and the true one in 3/32. The log score ranks true above
 wrong in 92/94. **Neither bank passed the declared adequacy rule** (argmax ≥ 0.8, and not
 mostly stopped on bank hits): M3 had argmax 0.75 and M4 0.625, and 28/32 runs (87.5%) stopped on
@@ -163,7 +197,8 @@ The strict three-era reading (`verdicts_strict_era`) changes one line. Memory al
   random walk as well. The VARX grid's smallest model has 24 parameters against rung 1's 12
   (ruling R43), so test 3 is decided by the random walk alone.
 - **Inertia** (fix round 1): τ = 0.554 ≥ τ_min 0.5, and the common-factor test rejects at
-  p 2.3e-7. But the likelihood-ratio statistic, 25.4, is below the phase-surrogate q95 of 77.0.
+  p 2.3e-7. But that same common-factor LR statistic, 25.4, is below the phase-surrogate q95 of
+77.0.
   The bagged τ median is 0.23, and the three eras give 0.23, 0.00 and 0.54. This is
   **consistent with** J's own persistence rather than relaxation toward Darcy.
 - **Forchheimer** fits β = 0 (`rung_diagnostics.rung4.forchheimer_beta`). Carreau's LR p is
@@ -182,8 +217,9 @@ The four models (spec §6 Stage 4):
 - **M3**: the matched VARX, entered as a bank of 500 residual-bootstrap refits.
 - **M4**: the agent model on 8 spatial nodes, a bank of 500 rows with no parameter fitted to Z.1.
 
-There are two references: the random walk and a single-sector AR null with no coupling. All
-four models are driven by a shared exogenous AR(1) for S, g and the spread.
+There are two references: the random walk and a single-sector AR null with no coupling. M1, M2
+and M3 are driven by a shared exogenous AR(1) for S, g and the spread. M4, the agent bank, has
+no Z.1 inputs and is not.
 
 **Criterion A** (`stage4_abc_fit.json`, ABC seed 94000, 200 predictive draws):
 - The ABC stopped on `min_bank_hits` after one generation, at ε 13.25.
@@ -201,8 +237,15 @@ four models are driven by a shared exogenous AR(1) for S, g and the spread.
 Rule: the model must be inside its envelope, with lower MMD and a higher log score than both M3
 and M4.
 - **M1 fails.**
-- **M2 fails**: it is inside, and beats M4 on both measures, but it loses to M3 on both.
+- **M2 fails**: it is inside, and beats M4 on both measures, but it loses to M3 on both. M2's
+  envelope, 0.876, is about 3 times M1's (0.295) and M3's (0.357). The ABC posterior is close to
+  its prior, so the predictive is diffuse, and that makes "inside" easier. The envelope is about
+  the same as M4's (0.884).
 - The single-sector null beats every model on both measures.
+
+**A disclosure about the Task 9 pilot.** The pilot (at d66df83) ran Criterion B once on the
+real fit-window panel (3 origins, 12 paths), before Stage 0b was filled, to time it. Its scores
+were discarded and never shown: `stage4_pilot.json` holds timings only.
 
 **Criterion B** (in-sample reference only): 39 rolling origins, 1974Q1–2012Q1, 500 paths, seed
 96000. At each origin the models were refitted by point estimators. J CRPS:
@@ -229,8 +272,10 @@ M3 also has the lowest J RMSE at every h: 6.09, 6.27, 5.79 and 6.69, against M2'
   checkpoint file 2c6938f6…, every input checksum the checkpoint records (fit_roles.json,
   abm_bank_500/abm_bank.npz, stage4_m3_bank.npz, the config file), and a clean git tree at
   7cae059. Both checks passed (`checks.before`, `checks.after`).
-- **Nothing refitted** (**tested**). The frozen-parameter fingerprint is the same before and
-  after scoring (`frozen_parameters_sha256_before_and_after_scoring`).
+- **No frozen parameter changed** (**tested**). The frozen-parameter fingerprint is the same
+  before and after scoring (`frozen_parameters_sha256_before_and_after_scoring`). The one
+  exception to "nothing refitted" is declared: the seven rung models used only for role
+  stability (section 5.4) are refitted on the fit window inside the run.
 - **Stored models rebuilt exactly.** M1, M2, M3, the exogenous model and the random-walk
   covariance were rebuilt from the stored values with a difference of 0.0
   (`frozen_reconstruction`). All 500 M3 bank draws were regenerated from their seeds, and each
@@ -334,8 +379,9 @@ The verdict is given on the full holdout only (R48.3). The slices do not change 
 
 *Interpretation.* The two fluid models do what a damped mean-reverting forecaster does. They
 beat a random walk clearly at longer horizons and lose to a VARX that uses each sector's own
-lags. M2's edge in the pandemic quarters is **consistent with** the frozen Darcy and κρ
-structure holding up better than the VARX's lag dynamics when the flows jump. It rests on 8
+lags. M2's edge in the pandemic quarters is **consistent with** its frozen structure (sector
+intercepts plus κρ, whose contender failed the gate) holding up better than the VARX's lag
+dynamics when the flows jump. It rests on 8
 forecasts and no significant test, and it was not the pre-registered question.
 
 ### 5.3 Criterion A on the holdout summary vector (full window only)
@@ -371,7 +417,20 @@ not. On the fit window neither did, because M2 lost to M3 there.
 superior** (`summary.overall` false for both).
 
 Why the M2 pass is weak evidence:
-- MMD power is low. In Stage 0b the wrong model fell outside its envelope in 42/95 pairs.
+- **What M2 is.** M2 is sector intercepts plus κρ. Its only potential term, net financial worth
+  / GDP, failed all four gate tests (section 3). The near-passing gross saving / GDP is not in
+  M2. M2's in-sample 1⊥ R² is 0.030, against rung 1's 0.188 (section 5.4). So the pass is not
+  support for the discovered Darcy roles.
+- **No power at 47 quarters.** The power of Criterion A (MMD and model confusion) was measured
+  only on 246-quarter worlds. At 47 quarters it was never measured. At 246 quarters it was
+  already low: in Stage 0b the wrong model fell outside its envelope in 42/95 pairs, and the M2
+  truth was recovered 3/8 times.
+- **The envelope widths do not explain this pass.** On the holdout M2's envelope (0.830) is
+  close to the others' (0.771 to 0.954). On the fit window it was about 3 times M1's and M3's.
+- **InputDSA disagrees.** On the same window, InputDSA ranks M2 below M1, M3 and the
+  single-sector null:
+  - input-blind Procrustes: 2.534, against 1.902, 0.933 and 1.678;
+  - input-blind spectral: 0.644, against 0.453, 0.324 and 0.517.
 - Both banks failed Stage 0b adequacy.
 - The ABC ran one generation, so M2's particles are close to its prior.
 - M1–M3 start from the observed 2014Q4 state, while M4 is unconditioned: its rows are
@@ -382,15 +441,24 @@ Why the M2 pass is weak evidence:
 *Interpretation.* On the fit window M3 had the best summaries among M1–M4. That was in-sample:
 its bank was fitted to y_fit. On the holdout, M3's MMD rose from 0.579 to 0.922, while M2's moved
 from 0.748 to 0.788. That is **consistent with** M3's in-sample advantage on the summary vector
-not carrying over, and with M2's smaller structure carrying over better. It is not tested here.
+not carrying over, and with M2's smaller structure (intercepts plus κρ) carrying over better
+on the summary vector. It is not tested here.
 The holdout is a parameter, threshold and model-selection holdout, not a blind one (spec §7):
 exploratory checks had seen Z.1 through 2026Q3.
 
 ### 5.4 Role stability out of sample (descriptive; no verdict rides on it)
 
 **What is measured.** The one-step R² of J on the 1⊥ projection, against the frozen
-intercept-only model (the fit-window mean). Each model is the zero-refit fit-window model;
-nothing is refitted. Slices are by target quarter (`role_stability.models`).
+intercept-only model (the fit-window mean). Slices are by target quarter
+(`role_stability.models`).
+
+**How the models were obtained.** M1 and M2 come from the checkpoint. The seven rung models are
+refitted on the fit window inside the run by the Task 7 code, a declared deviation. That code is
+deterministic, but Task 7 stored no rung parameters, so the refit could not be checked against a
+stored value. No model is refitted on holdout data.
+
+**What the "fit window" column is.** It is the refit's own 1⊥ r2_perp. It is not the rung-1 R²
+of 0.512 that `fit_roles.json` records (`terms.rung1.evidence.r2`).
 
 | model | fit window | holdout full | ex-COVID | pandemic |
 |---|---|---|---|---|
@@ -431,13 +499,16 @@ the fit of each model's 200 pooled trajectories. Settings: 5 delays, rank 10, in
 
 **The with-input Procrustes distance is not informative at this length.** The rehearsal on
 in-sample data found that a 47-quarter DMDc fit has an ill-conditioned input operator:
-Frobenius norm 88.8, against 0.93 on 246 quarters. So that distance is dominated by the observed
+Frobenius norm 88.8, against 0.93 on 246 quarters (`uv run python -m
+experiments.discovery.rehearsal_input_norm`, which reads the fit window only; committed after
+the run, in the final-review fixes). So that distance is dominated by the observed
 input operator and comes out nearly equal for every model. This was disclosed in the design
 before the real run, and the settings were left unchanged. The holdout values (14.56 to 14.65)
 are **consistent with** the same effect. It was not re-checked on holdout data after the run.
 
 On the informative distances, M3's dynamics are closest to the observed ones, then the
-single-sector null and M1, then M2. M4 and the random walk are farthest.
+single-sector null and M1, then M2. M4 and the random walk are farthest. This order does not
+agree with Criterion A's, where M2 comes first.
 
 ## 6. Honest failures
 
@@ -454,6 +525,8 @@ single-sector null and M1, then M2. M4 and the random walk are farthest.
   posteriors are close to their priors.
 - **M1's fit-window log score of −1027 was never investigated**, to avoid post-result analysis.
 - **The with-input InputDSA distance does not discriminate at 47 quarters.**
+- **The FWTW topology check was never run** (R17). Every conductance verdict holds under
+  w_ij = 1 only.
 
 ## 7. Limits and decisions made along the way
 
@@ -466,8 +539,10 @@ single-sector null and M1, then M2. M4 and the random walk are farthest.
   - M1 and M2's priors are centred on the fit, and the ABC conditions on y_fit again.
   - M3's bank is fitted to y_fit once.
   - M4 is not fitted to it.
-- Stage 0a: 4/12 M1 worlds went to M2, and MMD power was low (6/54). Stage 0b repeats this: the
-  M2 truth was recovered 3/8 times.
+- Stage 0a: 4/12 M1 worlds went to M2, and MMD power was low (6/54). These are Stage 0a's own
+  models: there, M1 is Darcy + κρ + inertia and M2 is Darcy + κρ. Stage 0b uses Stage 4's
+  models, and there the confusion runs the other way: the M1 truth was recovered 8/8 times, and
+  the M2 truth only 3/8.
 - Bank ε cap: the real ABC's final ε was 13.25, with bank hits M3 496 and M4 63.
 - Task 8: the agent bank's 30-year burn-in was chosen post hoc (erratum below), and about 9/300
   rows drift.
@@ -502,7 +577,8 @@ Other OWNER NOTEs from the ledger:
 - The fresh-seed ABC gate passed with a thin margin (P(M3) 0.806).
 
 **Owner decisions**, with their dates and whether a result had been seen. "Before" or "after"
-refers to results of this stage.
+refers to results of this stage. The ledger's own wording for each, and every ruling R1–R48, is
+in `docs/results/18-fluid-role-discovery-decisions.md`.
 
 | date | decision | when |
 |---|---|---|
@@ -535,10 +611,24 @@ refers to results of this stage.
   quarterly frequency, with these contenders, no fluid term beyond a Darcy-like signal clears a
   gate fixed in advance, and that Darcy does not out-forecast a matched VARX.
 - The 8-sector split and the corporate sub-panel were not run.
+- The FWTW-versus-w_ij = 1 topology check (spec §5, §7 and §11; deferred by R17) was not run,
+  so no conductance verdict says anything about the Fed's from-whom-to-whom network.
+
+**Further disclosures.**
+- **Not every stage used the Rust simulator.** Test 3 and Criterion B forecast with the Python
+  integrator `fit_models.simulate`, not the Rust `fluidnet` that Stage 0 and Criterion A use.
+  The spec (§8) asks for one simulator shared across Stages 0, 3 and 4. A round-trip test
+  covers only the M1/M2 parameter mapping between the two.
+- **The ns_checks GDP note.** The exploratory script `experiments/realdata/ns_checks.py` folds
+  the annual 1951 GDP total into Y for its earliest quarters. This affects only its 1952-start
+  exploratory output. The discovery panel (`discovery/panel.py`) builds Y_t from four genuine
+  quarterly GDP values and keeps no annual row, so no number in this document is affected.
 
 *Interpretation.* The honest headline is negative for the specific network-fluid terms and mixed
 for the Darcy model as a whole. M2 loses as a forecaster. M2 wins on the 2015–2026 summary
-vector against the VARX and the agent model, with a test known to be weak. A stronger test of
+vector against the VARX and the agent model, but with a test whose power at 47 quarters was
+never measured, and InputDSA does not agree. M2 is sector intercepts plus a κρ term whose
+contender failed the gate, so the win is not evidence for the discovered Darcy roles. A stronger test of
 the same question would need:
 - banks that pass adequacy;
 - an ABC that runs past one generation;
