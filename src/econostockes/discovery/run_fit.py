@@ -45,6 +45,7 @@ from econostockes.discovery.stage0_config import (
     git_state,
     holdout_mentions,
     jsonable,
+    stage0a_checksum,
     verify_checksum,
     write_json,
 )
@@ -56,13 +57,15 @@ CONFIG_PATH = ROOT / fd.FROZEN_CONFIG
 # --- the frozen config --------------------------------------------------------------------------
 
 def load_frozen(path: pathlib.Path = CONFIG_PATH, *, pinned: str = fd.FROZEN_CHECKSUM) -> dict:
-    """The frozen Stage 0 config, refused unless its checksum verifies and is the pinned one."""
+    """The frozen Stage 0 config, refused unless its checksum verifies and its Stage 0a part is
+    the pinned one (a config whose Stage 0b section was filled later, Task 9, keeps its Stage 0a
+    part byte for byte: `stage0_config.stage0a_checksum`)."""
     cfg = json.loads(pathlib.Path(path).read_text())
     if not verify_checksum(cfg):
         raise RuntimeError(f"{path}: checksum mismatch (the file was changed after freezing); "
                            "refusing to run")
-    if cfg["checksum"] != pinned:
-        raise RuntimeError(f"{path}: checksum {cfg['checksum']} is not the frozen config "
+    if stage0a_checksum(cfg) != pinned:
+        raise RuntimeError(f"{path}: checksum {stage0a_checksum(cfg)} is not the frozen config "
                            f"{pinned}; refusing to run")
     if cfg.get("config_version") != fd.FROZEN_CONFIG_VERSION:
         raise RuntimeError(f"config version {cfg.get('config_version')} is not "
@@ -846,7 +849,7 @@ def run_fit(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=print,
     sha, dirty = git_state()
     prep = prepare(quick=quick, config_path=config_path, log=log)
     cfg, s, p, panel, cs = (prep[k] for k in ("cfg", "settings", "plan", "panel", "contenders"))
-    log(f"frozen config {cfg['checksum']} verified; mode {'quick' if quick else 'full'}")
+    log(f"frozen config {stage0a_checksum(cfg)} verified; mode {'quick' if quick else 'full'}")
     t0 = time.perf_counter()
     st = stages_1_2(panel, cs, s, p["n_bags"], log)
     seconds = {"stages_1_2": time.perf_counter() - t0}
@@ -876,7 +879,7 @@ def run_fit(*, quick: bool, workers: int = 1, out_dir: pathlib.Path, log=print,
     out = {
         "task": "fluid role discovery, Stages 1-3 on the fit window (Task 7)",
         "mode": "quick" if quick else "full", "git_sha": sha, "git_dirty": dirty,
-        "frozen_config": {"path": fd.FROZEN_CONFIG, "checksum": cfg["checksum"],
+        "frozen_config": {"path": fd.FROZEN_CONFIG, "checksum": stage0a_checksum(cfg),
                           "config_version": cfg["config_version"],
                           "code_sha": cfg["git_sha"]},
         "pre_registration": "econostockes.discovery.fit_design",

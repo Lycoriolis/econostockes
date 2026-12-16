@@ -15,7 +15,7 @@ from econostockes.discovery import fit_design as fd
 from econostockes.discovery import fit_gate as gate
 from econostockes.discovery.fit import ContenderEvidence, RungFit, identify_roles
 from econostockes.discovery.panel import RAW
-from econostockes.discovery.stage0_config import ROOT, finalise, verify_checksum
+from econostockes.discovery.stage0_config import ROOT, finalise, stage0a_checksum, verify_checksum
 
 HAVE_DATA = (RAW / "z1").exists()
 FROZEN = ROOT / fd.FROZEN_CONFIG
@@ -167,7 +167,8 @@ def test_the_committed_frozen_config_is_the_pinned_one():
     from econostockes.discovery.run_fit import load_frozen
 
     cfg = load_frozen(FROZEN)
-    assert cfg["checksum"] == fd.FROZEN_CHECKSUM
+    # Task 9 fills the Stage 0b section later; the Stage 0a part stays the pinned config
+    assert stage0a_checksum(cfg) == fd.FROZEN_CHECKSUM
 
 
 @pytest.mark.skipif(not FROZEN.exists(), reason="frozen config not generated yet")
