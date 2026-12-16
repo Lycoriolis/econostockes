@@ -24,6 +24,7 @@ section 12.
 | 6 | Firms, monopoly, economic systems | **Done, merged.** `docs/results/06-systems.md` |
 | 7 | Policy search | **Done, merged.** `docs/results/07-policy-search.md` |
 | 8 | Write-up | **Done.** `docs/writeup.md` (with `docs/foundation.md` revised) |
+| 18 | Fluid role discovery on the Z.1 sector panel (φ, c, T, τ, circulation, memory, drag; four-model comparison; single-shot 2015–2026 holdout) | **Done, on branch `fluid-role-discovery`, not merged.** `docs/results/18-fluid-role-discovery.md`. No fluid term passes its gate (rung-1 Darcy fails only the forecast test). On the holdout, M1 and M2 fail Criterion B (the matched VARX forecasts better), and M2 passes Criterion A (it beats the VARX and the agent model on the summary vector, by a low-power test). Neither is superior |
 
 ## How every stage runs
 
