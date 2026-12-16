@@ -7,7 +7,9 @@
 Logic and every declaration in econostockes.discovery.abm_bank. The pilot writes
 results/discovery/abm_bank_pilot.json; the full run writes results/discovery/abm_bank.npz and
 abm_bank_meta.json (under the repository root); --quick (2 rows, short horizon; tests) writes to
---out only. The full run exits non-zero when the bank is stopped (meta "status").
+--out only. The full run exits non-zero when the bank is stopped (meta "status"); a stopped bank
+is written as abm_bank_stopped.npz / abm_bank_stopped_meta.json and never replaces abm_bank.npz
+(files are written to temporary names and renamed into place).
 """
 
 import argparse
@@ -19,23 +21,12 @@ import sys
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
 
-import numpy as np  # noqa: E402
-
 from econostockes.discovery import abm_bank  # noqa: E402
 from econostockes.discovery.stage0_config import ROOT, jsonable, write_json  # noqa: E402
 
 from experiments.common import log, run_pool  # noqa: E402
 
 RESULTS = ROOT / "results" / "discovery"
-
-
-def write_bank(out: pathlib.Path, arrays: dict, meta: dict) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out / "abm_bank.npz", **arrays)
-    bad: list = []
-    write_json(out / "abm_bank_meta.json", jsonable(meta, bad))
-    if bad:
-        raise ValueError(f"non-finite values in the meta: {bad}")
 
 
 def main() -> None:
@@ -57,9 +48,9 @@ def main() -> None:
         parser.error("--quick writes only to an explicit --out (never results/discovery)")
     n = abm_bank.QUICK["n_rows"] if args.quick else args.n_runs
     arrays, meta = abm_bank.build_bank(n, workers=args.workers, quick=args.quick, pool=run_pool)
-    write_bank(args.out or RESULTS, arrays, meta)
+    written = abm_bank.write_bank(args.out or RESULTS, arrays, meta)
     log(f"bank: {meta['status']}; {meta['n_rows']} of {meta['n_rows_attempted']} rows kept, "
-        f"{meta['n_failed']} failed; {meta['runtime_seconds']:.0f} s")
+        f"{meta['n_failed']} failed; {meta['runtime_seconds']:.0f} s; wrote {written[0].name}")
     if meta["status"] != "ok":
         sys.exit(1)
 

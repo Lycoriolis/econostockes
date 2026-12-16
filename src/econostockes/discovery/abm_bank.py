@@ -138,8 +138,13 @@ POST_HOC_CHANGES = (
     "R45 (owner decision 2026-12-15, '30-year burn-in'): BURN_IN_MONTHS 120 -> 360, decided "
     "after the 120-month pilot (results/discovery/abm_bank_pilot.json at commit 96fd511) failed "
     "the declared settling check on 2 of 8 rows (row 1 spending/money 3.26 kept sd, row 6 "
-    "firm-cash share 3.11 kept sd; slow drift in high co-op rows). The settling check (rule, "
-    "SETTLE_SDS 3, aggregates) is unchanged; the burn-in was not seen to pass before it was set.",
+    "firm-cash share 3.11 kept sd). The value was not blind: the 120-month pilot's own annual "
+    "means, re-cut in round 1 with later cuts, showed that a 30-year burn-in would pass the "
+    "failing rows (row 1 1.16, row 6 1.37 kept sd), and the owner chose 360 months with that "
+    "table in view. The settling check (rule, SETTLE_SDS 3, aggregates) is unchanged and was then "
+    "run on a fresh 360-month pilot (commit ee2606a), which passed. ERRATUM: the bank meta and "
+    "pilot json committed at 6854ebe / ee2606a carry an earlier wording of this entry saying the "
+    "burn-in 'was not seen to pass before it was set'; that wording is wrong (ledger erratum).",
 )
 
 # --- quick (tests): tiny and short ------------------------------------------------------------
@@ -596,3 +601,119 @@ def build_bank(n_rows: int, *, workers: int = 1, quick: bool = False,
     if not math.isfinite(meta["mean_run_seconds"]):
         meta["mean_run_seconds"] = None
     return arrays, meta
+
+
+# =================================================================================================
+# writing the bank (never overwrite a good bank with a stopped or partial one)
+
+BANK_FILES = ("abm_bank.npz", "abm_bank_meta.json")
+STOPPED_FILES = ("abm_bank_stopped.npz", "abm_bank_stopped_meta.json")
+
+
+def write_bank(out, arrays: dict, meta: dict) -> tuple:
+    """Write the npz and meta to temporary files in `out`, then rename them into place: to
+    BANK_FILES when meta["status"] is "ok", otherwise to STOPPED_FILES (the committed bank is
+    left untouched). A crash before the rename leaves only the temporary files. Returns the two
+    paths written."""
+    import json
+    import os
+    import pathlib
+
+    from econostockes.discovery.stage0_config import jsonable
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    bad: list = []
+    text = json.dumps(jsonable(meta, bad), indent=1, allow_nan=False) + "\n"
+    if bad:
+        raise ValueError(f"non-finite values in the meta: {bad}")
+    names = BANK_FILES if meta.get("status") == "ok" else STOPPED_FILES
+    tmp_npz, tmp_meta = out / f".{names[0]}.tmp", out / f".{names[1]}.tmp"
+    with open(tmp_npz, "wb") as f:
+        np.savez_compressed(f, **arrays)
+    tmp_meta.write_text(text)
+    final = (out / names[0], out / names[1])
+    os.replace(tmp_npz, final[0])
+    os.replace(tmp_meta, final[1])
+    return final
+
+
+# =================================================================================================
+# drift inside the kept window (fix round 1, review M-3), from the stored bank only
+
+DRIFT_THRESHOLD_SD = 1.5
+DRIFT_NULL_SEED = 20261216
+DRIFT_NULL_DRAWS = 20000
+
+
+def _trend_in_sd(v: np.ndarray) -> np.ndarray:
+    """Per row of v (rows, years): the fitted linear change over the window, slope * (years - 1),
+    in units of the sd (ddof 1) of the annual values."""
+    n = v.shape[1]
+    t = np.arange(n) - (n - 1) / 2
+    slope = ((v - v.mean(axis=1, keepdims=True)) * t).sum(axis=1) / (t**2).sum()
+    sd = v.std(axis=1, ddof=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(sd > 0, slope * (n - 1) / sd, 0.0)
+
+
+def drift_statistics(J: np.ndarray, Y: np.ndarray, params: np.ndarray, *,
+                     quarters=None, total_money: int | None = None, row_index=None) -> dict:
+    """Within-window drift of a stored bank (review M-3), computed from J (n, Q, 8), Y (n, Q) and
+    params (n, len(DIALS)) only.
+
+    Annual spending/money is Y at each Q4 quarter whose 12 months lie inside the kept window
+    (Y is the trailing 12-month spending) over total money (constant: no creation in this model
+    scope; N_AGENTS * money_per_agent unless given). Per row, `spending_trend_sd` is the fitted
+    linear change over those years in sd of the annual values (`_trend_in_sd`), beside a
+    white-noise null of the same length (DRIFT_NULL_SEED). `j_sd_ratio` is the sd of J over
+    the second half of the quarters over the first half (all nodes pooled). `corr_with_dials`
+    is the correlation of the signed trend with each dial. Rows are named by `row_index` (the
+    npz's, bank row numbers) when given, else by position.
+    """
+    J, Y, params = np.asarray(J, float), np.asarray(Y, float), np.asarray(params, float)
+    n_rows, n_q = Y.shape
+    rows = np.arange(n_rows) if row_index is None else np.asarray(row_index, dtype=int)
+    labels = quarter_labels(n_q) if quarters is None else [str(q) for q in quarters]
+    q4 = np.array([q for q in range(MONTHS_PER_QUARTER, n_q) if labels[q].endswith("Q4")])
+    if total_money is None:
+        total_money = N_AGENTS * EconomyConfig().money_per_agent
+    v = Y[:, q4] / (12 * total_money)
+    trend = _trend_in_sd(v)
+    null = np.abs(_trend_in_sd(np.random.default_rng(DRIFT_NULL_SEED).standard_normal(
+        (DRIFT_NULL_DRAWS, v.shape[1]))))
+    a = np.abs(trend)
+    worst = int(np.argmax(a))
+    k = min(10, v.shape[1] // 2)
+    first, last = float(v[worst, :k].mean()), float(v[worst, -k:].mean())
+    h = n_q // 2
+    ratio = J[:, h:].std(axis=(1, 2)) / J[:, :h].std(axis=(1, 2))
+    lag1 = [np.corrcoef(r[:-1], r[1:])[0, 1] for r in v if r.std() > 0]
+    corr = {}
+    for c, name in enumerate(DIAL_NAMES):
+        x = params[:, c]
+        corr[name] = (float(np.corrcoef(trend, x)[0, 1])
+                      if x.std() > 0 and trend.std() > 0 else 0.0)
+    return {
+        "n_rows": n_rows, "n_years": int(v.shape[1]),
+        "definition": "fitted linear change of annual spending/money over the kept years, in sd "
+                      "of the annual values",
+        "spending_trend_sd": trend,
+        "abs_trend_quantiles": {"50": float(np.quantile(a, 0.5)), "90": float(np.quantile(a, 0.9)),
+                                "99": float(np.quantile(a, 0.99)), "max": float(a.max())},
+        "white_noise_null_quantiles": {"50": float(np.quantile(null, 0.5)),
+                                       "90": float(np.quantile(null, 0.9)),
+                                       "99": float(np.quantile(null, 0.99))},
+        "threshold_sd": DRIFT_THRESHOLD_SD,
+        "n_above_threshold": int((a > DRIFT_THRESHOLD_SD).sum()),
+        "rows_above_threshold": [int(rows[i]) for i in np.flatnonzero(a > DRIFT_THRESHOLD_SD)],
+        "expected_above_under_null": float((null > DRIFT_THRESHOLD_SD).mean() * n_rows),
+        "median_lag1_autocorr": float(np.median(lag1)) if lag1 else math.nan,
+        "worst_row": {"row": int(rows[worst]), "trend_sd": float(trend[worst]),
+                      "first_years_mean": first, "last_years_mean": last,
+                      "relative_change": last / first - 1 if first else math.nan,
+                      "params": dict(zip(DIAL_NAMES, params[worst].tolist()))},
+        "corr_with_dials": corr,
+        "j_sd_ratio_quantiles": {"5": float(np.quantile(ratio, 0.05)),
+                                 "50": float(np.quantile(ratio, 0.5)),
+                                 "95": float(np.quantile(ratio, 0.95))},
+    }

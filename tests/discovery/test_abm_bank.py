@@ -176,14 +176,199 @@ def test_size_rule_and_settling_check():
     assert ab.settled(const, burn_in=120)["passed"]
 
 
-def test_no_z1_data_enters_the_bank():
-    src = pathlib.Path(ab.__file__).read_text()
-    for name in ("z1io", "panel", "contenders", "data/raw"):
-        assert name not in src
-    code = ("import sys; import econostockes.discovery.abm_bank; "
-            "print(any(m.endswith(('z1io', 'panel')) for m in sys.modules))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    assert out.stdout.strip() == "False"
+NO_Z1_SCRIPT = """
+import pathlib, sys, tempfile
+from econostockes.discovery import abm_bank, contenders, panel, z1io
+RAW = pathlib.Path(panel.RAW).resolve()
+DATA = RAW.parent
+opened = []
+
+def hook(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes, pathlib.Path)):
+        path = pathlib.Path(args[0] if not isinstance(args[0], bytes) else args[0].decode())
+        try:
+            path = path.resolve()
+        except OSError:
+            return
+        if path == DATA or DATA in path.parents:
+            opened.append(str(path))
+
+sys.addaudithook(hook)
+called = []
+for mod, name in ((z1io, "load_z1"), (z1io, "load_fred"), (panel, "load_discovery_panel"),
+                  (contenders, "build_contender_tensors")):
+    def trap(*a, _n=name, **k):
+        called.append(_n)
+        raise RuntimeError("Z.1 loader reached: " + _n)
+    setattr(mod, name, trap)
+# positive control: the hook sees a read under the data directory (the file need not exist)
+try:
+    open(RAW / "z1" / "control-probe.csv")
+except OSError:
+    pass
+assert opened, "audit hook did not see the control open"
+opened.clear()
+arrays, meta = abm_bank.build_bank(abm_bank.QUICK["n_rows"], workers=1, quick=True)
+abm_bank.write_bank(tempfile.mkdtemp(), arrays, meta)
+assert meta["status"] == "ok", meta["status"]
+print("OPENED", opened)
+print("CALLED", called)
+"""
+
+
+def test_no_z1_loader_or_data_path_is_reached_by_a_bank_build():
+    """A full --quick build in a fresh interpreter (workers 1, so every run is in-process), with
+    every Z.1 / FRED loader replaced by a trap and an audit hook on every file open under the
+    data directory. Fails if any loader is called or any file under data/ is opened, whether the
+    import is at module level or deferred; the hook is checked on a control open first."""
+    root = pathlib.Path(ab.__file__).resolve().parents[3]
+    out = subprocess.run([sys.executable, "-c", NO_Z1_SCRIPT], cwd=root, capture_output=True,
+                         text=True)
+    assert out.returncode == 0, out.stderr[-2000:]
+    lines = dict(line.split(" ", 1) for line in out.stdout.strip().splitlines())
+    assert lines["OPENED"] == "[]" and lines["CALLED"] == "[]"
+
+
+# --- the firm-cash booking, node by node ---------------------------------------------------------
+
+class _BookedEconomy(Economy):
+    """Records, per node and month, every money movement between firm cash and the treasury
+    (none of which is in the MonthRecord flow formula), at the head's node."""
+
+    def step_month(self):
+        self.booked = np.zeros(self.graph.n_nodes, dtype=np.int64)
+        return super().step_month()
+
+    def _state_wages_rule(self, a):
+        before = self._bailouts
+        super()._state_wages_rule(a)
+        self.booked[self.home[a]] += self._bailouts - before        # bailout: treasury -> firm
+
+    def _state_month_end(self):
+        from econostockes.system import STATE
+        cash = self.firm_cash.copy()
+        heads = np.flatnonzero(self.firm_type == STATE)
+        super()._state_month_end()
+        for c in heads:                                              # payout: firm -> treasury
+            self.booked[self.home[c]] -= int(cash[c] - self.firm_cash[c])
+
+    def _end_firm(self, head, cause="last_worker"):
+        before = self.treasury
+        super()._end_firm(head, cause)
+        self.booked[self.home[head]] -= self.treasury - before      # ended firm's cash
+
+    def _book_revenue(self, owner, firm_type, coins, node):
+        from econostockes.system import COOPERATIVE, STATE
+        if firm_type in (COOPERATIVE, STATE) and self.firm_type[owner] != firm_type:
+            self.booked[node] -= coins                               # asset lock: to treasury
+        super()._book_revenue(owner, firm_type, coins, node)
+
+
+def _booked_run(params, months: int):
+    economy_cfg, policy, system = ab.configs(params, 0, 300)
+    keys = ab.row_keys(ab.STREAM_BANK, 9)
+    graph = build_graph(ab.N_NODES, ab.GRAPH_KIND, np.random.default_rng(keys[0]),
+                        density=ab.GRAPH_DENSITY)
+    e = _BookedEconomy(economy_cfg, graph, np.random.default_rng(keys[1]), policy, system=system)
+    H = ab.node_holdings(np.bincount(e.home, weights=e.money, minlength=8).astype(np.int64),
+                         e.firm_cash, e.home)
+    T = e.treasury
+    for _ in range(months):
+        r = e.step_month()
+        H2 = ab.node_holdings(r.node_money, r.firm_cash, r.agent_home)
+        yield r, H2 - H - ab.flow_inflows(r), e.booked.copy(), r.treasury - T
+        H, T = H2, r.treasury
+
+
+def test_firm_cash_booking_node_by_node_is_the_firm_treasury_movements_at_the_head():
+    """Without migration (mobility 0) the booking ΔH_k - flow formula_k is, node by node and
+    month by month, exactly the bailouts received minus the payouts, ended firms' cash and
+    asset-locked revenue sent to the treasury by the firms whose head lives at k."""
+    params = dials(coop_share=0.5, state_share=0.2, bailout_prob=1.0, mobility=0.0)
+    seen = np.zeros(8, dtype=np.int64)
+    for r, gap, booked, dT in _booked_run(params, 60):
+        np.testing.assert_array_equal(gap, booked)
+        seen += np.abs(booked)
+    assert (seen > 0).sum() >= 2  # the booking is exercised at several nodes
+
+
+def test_firm_cash_booking_sums_to_the_treasurys_non_tax_non_welfare_movements():
+    """With migration, node by node may differ (a head's move takes the firm's cash), but the
+    sum over nodes is exactly -(treasury change - taxes + welfare) every month."""
+    params = dials(coop_share=0.5, state_share=0.2, bailout_prob=1.0, mobility=0.5)
+    for r, gap, booked, dT in _booked_run(params, 60):
+        assert int(gap.sum()) == -(int(dT) - int(r.taxes.sum()) + int(r.welfare.sum()))
+        assert int(gap.sum()) == int(booked.sum())
+
+
+# --- writing the bank -----------------------------------------------------------------------------
+
+def _tiny_bank(status):
+    return {"J": np.zeros((1, 3, 8)), "keys": np.zeros((1, 2, 4), dtype=np.int64)}, \
+        {"status": status, "x": 1.0}
+
+
+def test_a_stopped_bank_never_replaces_the_good_one(tmp_path):
+    arrays, meta = _tiny_bank("ok")
+    ab.write_bank(tmp_path, arrays, meta)
+    good = (tmp_path / "abm_bank.npz").read_bytes(), (tmp_path / "abm_bank_meta.json").read_text()
+    arrays, meta = _tiny_bank("stopped: failure share 0.2 > 0.1")
+    arrays["J"] = np.ones((1, 3, 8))
+    written = ab.write_bank(tmp_path, arrays, meta)
+    assert [p.name for p in written] == list(ab.STOPPED_FILES)
+    assert (tmp_path / "abm_bank.npz").read_bytes() == good[0]
+    assert (tmp_path / "abm_bank_meta.json").read_text() == good[1]
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert json.loads((tmp_path / "abm_bank_stopped_meta.json").read_text())["status"] != "ok"
+
+
+def test_a_failed_write_leaves_the_good_bank(tmp_path, monkeypatch):
+    arrays, meta = _tiny_bank("ok")
+    ab.write_bank(tmp_path, arrays, meta)
+    good = (tmp_path / "abm_bank.npz").read_bytes()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(np, "savez_compressed", boom)
+    with pytest.raises(OSError):
+        ab.write_bank(tmp_path, {"J": np.ones((1, 3, 8))}, meta)
+    assert (tmp_path / "abm_bank.npz").read_bytes() == good
+
+
+# --- drift inside the kept window (review M-3) ---------------------------------------------------
+
+def test_drift_statistics_find_a_planted_trend_and_ignore_flat_rows():
+    rng = np.random.default_rng(3)
+    n_q, money = ab.N_QUARTERS, 200_000
+    base = 0.3 * 12 * money
+    Y = base * (1 + 0.01 * rng.standard_normal((6, n_q)))
+    Y[2] *= np.linspace(1.0, 0.8, n_q)                       # a 20% fall over the window
+    J = rng.standard_normal((6, n_q, 8))
+    J[4, n_q // 2:] *= 2.0                                    # variance doubles in the 2nd half
+    params = ab.bank_params(6)
+    out = ab.drift_statistics(J, Y, params, total_money=money, row_index=np.arange(10, 16))
+    assert out["n_years"] == 61
+    assert out["rows_above_threshold"] == [12] and out["worst_row"]["row"] == 12
+    assert out["worst_row"]["trend_sd"] < -1.5
+    assert -0.22 < out["worst_row"]["relative_change"] < -0.15
+    assert out["white_noise_null_quantiles"]["99"] < ab.DRIFT_THRESHOLD_SD
+    assert out["j_sd_ratio_quantiles"]["95"] > 1.5 and 0.9 < out["j_sd_ratio_quantiles"]["50"] < 1.1
+
+
+BANK = pathlib.Path(ab.__file__).resolve().parents[3] / "results" / "discovery" / "abm_bank.npz"
+
+
+@pytest.mark.skipif(not BANK.exists(), reason="committed bank not present")
+def test_drift_statistics_of_the_committed_bank():
+    """The numbers the report and Task 9 cite (fix round 1, M-3)."""
+    d = np.load(BANK)
+    out = ab.drift_statistics(d["J"], d["Y"], d["params"], quarters=d["quarters"],
+                              row_index=d["row_index"])
+    assert out["n_years"] == 61 and out["n_above_threshold"] == 9
+    assert out["worst_row"]["row"] == 119 and round(out["worst_row"]["relative_change"], 2) == -0.21
+    assert abs(out["corr_with_dials"]["coop_share"]) < 0.05
+    q = out["j_sd_ratio_quantiles"]
+    assert 0.9 < q["5"] < 1.0 < q["50"] < q["95"] < 1.1
 
 
 # --- --quick end to end ---------------------------------------------------------------------------
