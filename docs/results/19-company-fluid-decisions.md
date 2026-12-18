@@ -44,3 +44,21 @@ Every task appends its rulings here.
   later-ending period regardless of filing date let a 2023+ filing with a recast period rewrite
   a fit-year value. Cost if wrong: after a fiscal-year change the older period can keep the
   label in rare cases.
+
+### Task 3 (panel, holdout lock, data-quality counts)
+- Ruling R4 (controller, 2026-12-18): `/data/interim/` is gitignored; the extracted
+  `data/interim/sec/facts.npz` is never committed. Cost: none.
+- Ruling R5 (controller, 2026-12-18): before any real download, `download_bulk` decodes a
+  `Content-Encoding` of gzip (also x-gzip, concatenated members) or deflate (zlib-wrapped or
+  raw) while streaming, refuses any other encoding, and checks that the saved file opens as a
+  zip (`zipfile.is_zipfile`); otherwise it raises and leaves neither the file nor a manifest
+  entry. The manifest records the encoding received. Why: the request sends
+  `Accept-Encoding: gzip, deflate`, and a gzipped body saved as `.zip` would corrupt every
+  later step silently. Cost: a few lines.
+- Ruling R9 (controller, 2026-12-18): an annual period is identified by its end date. A flow
+  tag matches any qualifying duration (335-395 days) ending on the period's end date; start
+  differences are ignored, and per tag the first-reported such duration counts. The recorded
+  `period_start` is the start of the period's first-reported flow fact. Why: 52/53-week filers
+  tag starts inconsistently (a day apart between tags of one filing), and keying on
+  (start, end) silently dropped those tags for the year and counted false collisions. Cost if
+  wrong: two genuinely different durations with one end date (not seen) would be merged.

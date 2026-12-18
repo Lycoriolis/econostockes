@@ -13,8 +13,12 @@ Rules (spec 4.2, plan Task 2):
 - One annual period per (company, fiscal year), chosen once from the qualifying durations of
   all flow tags in TAGS (ruling R7): the period first filed earliest wins; when the competing
   periods were first filed on the same date, the period ending later wins. Every logical name
-  takes its value from that period only (flows: that exact duration; stocks: the instant at
-  its end), so one fiscal year never mixes period ends. Instants at other dates are not used.
+  takes its value from that period only (flows: a qualifying duration ending on its end date;
+  stocks: the instant at its end), so one fiscal year never mixes period ends. Instants at
+  other dates are not used.
+- A period is identified by its end date (ruling R9): a flow tag matches any qualifying
+  duration (335-395 days) ending on that date, whatever its start, because 52/53-week filers
+  tag starts inconsistently (a day apart between tags of one filing).
 - Within a logical name the first tag in fallback order that has the fiscal year wins. The
   total cash-flow names (cfi, cfo, cff) fall back last to their continuing-operations tag,
   and such facts carry continuing_fallback=True.
@@ -82,7 +86,7 @@ class Fact:
 
 @dataclasses.dataclass(frozen=True)
 class AnnualPeriod:
-    start: dt.date
+    start: dt.date               # start of the period's first-reported flow fact (ruling R9)
     end: dt.date
     first_filed: dt.date         # earliest qualifying filing of any flow tag for this period
     competing: int               # number of qualifying annual periods with this label (>= 1)
@@ -103,10 +107,11 @@ def _usd_entries(company_json: dict, tag: str) -> list[dict]:
 
 
 def _first_reports(entries: list[dict], *, duration: bool) -> dict:
-    """period key -> (rank, entry) for qualifying entries, keeping the first-reported one.
+    """end date -> (rank, entry) for qualifying entries, keeping the first-reported one.
 
-    Key is (start, end) for durations and end for instants. Rank orders earliest filed first,
-    then 10-K before 10-K/A, then smallest accession (ruling R6).
+    Durations of 335-395 days and instants are both keyed by their end date; a duration's
+    start is ignored (ruling R9). Rank orders earliest filed first, then 10-K before 10-K/A,
+    then smallest accession (ruling R6).
     """
     best: dict = {}
     for e in entries:
@@ -121,11 +126,9 @@ def _first_reports(entries: list[dict], *, duration: bool) -> dict:
             start = dt.date.fromisoformat(e["start"])
             if not MIN_DAYS <= (end - start).days <= MAX_DAYS:
                 continue
-            key = (start, end)
-        else:
-            if "start" in e:
-                continue
-            key = end
+        elif "start" in e:
+            continue
+        key = end
         rank = (dt.date.fromisoformat(e["filed"]), form != "10-K", str(e.get("accn", "")))
         if key not in best or rank < best[key][0]:
             best[key] = (rank, e)
@@ -133,22 +136,24 @@ def _first_reports(entries: list[dict], *, duration: bool) -> dict:
 
 
 def _choose_periods(flow_best: dict[str, dict]) -> dict[int, AnnualPeriod]:
-    """Fiscal year -> the winning annual period (ruling R7).
+    """Fiscal year -> the winning annual period (rulings R7, R9).
 
-    Rank: earliest first filing, then the later end, then the smaller first accession, then
-    the earlier start.
+    Candidate periods are the end dates of qualifying flow durations. Rank: earliest first
+    filing, then the later end, then the smaller first accession. The period's start is the
+    start of its first-reported flow fact (the earliest start among equally ranked facts).
     """
     first: dict = {}
     for best in flow_best.values():
-        for key, (rank, _) in best.items():
-            if key not in first or rank < first[key]:
-                first[key] = rank
+        for end, (rank, e) in best.items():
+            cand = (rank, dt.date.fromisoformat(e["start"]))
+            if end not in first or cand < first[end]:
+                first[end] = cand
     groups: dict[int, list] = {}
-    for (start, end), rank in first.items():
+    for end, (rank, start) in first.items():
         groups.setdefault(fiscal_year_label(end), []).append((start, end, rank))
     out = {}
     for fy, cands in sorted(groups.items()):
-        start, end, rank = min(cands, key=lambda c: (c[2][0], -c[1].toordinal(), c[2][2], c[0]))
+        start, end, rank = min(cands, key=lambda c: (c[2][0], -c[1].toordinal(), c[2][2]))
         out[fy] = AnnualPeriod(start=start, end=end, first_filed=rank[0], competing=len(cands))
     return out
 
@@ -163,9 +168,8 @@ def _annual(company_json: dict) -> tuple[dict[str, dict[int, Fact]], dict[int, A
     for name in TAGS:
         merged: dict[int, Fact] = {}
         for fy, p in periods.items():
-            key = p.end if name in STOCKS else (p.start, p.end)
             for i, tag in enumerate(tag_choices(name)):
-                hit = (stock_best if name in STOCKS else flow_best)[tag].get(key)
+                hit = (stock_best if name in STOCKS else flow_best)[tag].get(p.end)
                 if hit is not None:
                     rank, e = hit
                     merged[fy] = Fact(value=float(e["val"]), tag=tag, end=p.end, filed=rank[0],
@@ -190,8 +194,9 @@ def annual_periods(company_json: dict) -> dict[int, AnnualPeriod]:
 class FactTable:
     """One row per (cik, fiscal year) with an annual period (ruling R7).
 
-    period_start, period_end: datetime64[D], the row's annual period; every value in the row
-    belongs to it. values[name]: float64, NaN when missing. tag_used[name]: int8 index into
+    period_start, period_end: datetime64[D], the row's annual period (the start is that of its
+    first-reported flow fact, ruling R9); every value in the row belongs to it.
+    values[name]: float64, NaN when missing. tag_used[name]: int8 index into
     tag_choices(name), -1 when missing. collisions: per row, how many other qualifying annual
     periods had the same fiscal-year label and lost (0 in the usual case).
     """

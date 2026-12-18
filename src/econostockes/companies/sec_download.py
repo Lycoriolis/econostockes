@@ -12,6 +12,8 @@ import json
 import os
 import pathlib
 import urllib.request
+import zipfile
+import zlib
 
 from econostockes.discovery.holdout import sha256_file
 
@@ -39,10 +41,56 @@ def resolve_user_agent(user_agent: str | None = None,
                        f"variable SEC_USER_AGENT or put it in the first line of {file}")
 
 
+class _Decoder:
+    """Streaming decoder of an HTTP Content-Encoding: identity, gzip or deflate (ruling R5).
+
+    "deflate" is zlib-wrapped by the standard; a raw deflate stream is accepted as well.
+    """
+
+    def __init__(self, encoding: str | None):
+        enc = (encoding or "identity").strip().lower()
+        if enc not in ("identity", "gzip", "x-gzip", "deflate"):
+            raise ValueError(f"unsupported Content-Encoding {encoding!r}")
+        self.enc = enc
+        self.d = zlib.decompressobj(16 + zlib.MAX_WBITS) if enc in ("gzip", "x-gzip") else None
+        self.head = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        if self.enc == "identity":
+            return chunk
+        if self.enc == "deflate" and self.d is None:
+            self.head += chunk
+            if len(self.head) < 2:
+                return b""
+            zlib_wrapped = (self.head[0] & 0x0F) == 8 and int.from_bytes(self.head[:2]) % 31 == 0
+            self.d = zlib.decompressobj(zlib.MAX_WBITS if zlib_wrapped else -zlib.MAX_WBITS)
+            chunk, self.head = self.head, b""
+        out = self.d.decompress(chunk)
+        while self.d.eof and self.d.unused_data and self.enc != "deflate":   # concatenated gzip
+            rest = self.d.unused_data
+            self.d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out += self.d.decompress(rest)
+        return out
+
+    def finish(self) -> bytes:
+        if self.enc == "identity":
+            return b""
+        if self.d is None:
+            raise ValueError("truncated deflate stream")
+        out = self.d.flush()
+        if not self.d.eof:
+            raise ValueError(f"truncated {self.enc} stream")
+        return out
+
+
 def download_bulk(name: str, dest_dir: pathlib.Path, *, user_agent: str | None = None,
                   opener=urllib.request.urlopen, user_agent_file: pathlib.Path = USER_AGENT_FILE
                   ) -> dict:
-    """One request; streams to <name>.zip.part, renames atomically; updates manifest.json."""
+    """One request; streams to <name>.zip.part, renames atomically; updates manifest.json.
+
+    A gzip or deflate Content-Encoding is decoded while streaming, and the saved file must open
+    as a zip archive; otherwise nothing is kept and ValueError is raised (ruling R5).
+    """
     if name not in SEC_URLS:
         raise KeyError(f"unknown SEC bulk file {name!r}; expected one of {sorted(SEC_URLS)}")
     ua = resolve_user_agent(user_agent, user_agent_file)
@@ -55,13 +103,21 @@ def download_bulk(name: str, dest_dir: pathlib.Path, *, user_agent: str | None =
                                                "Accept-Encoding": "gzip, deflate"})
     try:
         with opener(req) as resp, open(part, "wb") as f:
+            headers = getattr(resp, "headers", None)
+            encoding = headers.get("Content-Encoding") if headers is not None else None
+            dec = _Decoder(encoding)
             while chunk := resp.read(CHUNK):
-                f.write(chunk)
+                f.write(dec.feed(chunk))
+            f.write(dec.finish())
+        if not zipfile.is_zipfile(part):
+            raise ValueError(f"{url} did not return a zip archive "
+                             f"(Content-Encoding {encoding!r})")
         part.replace(final)
     except BaseException:
         part.unlink(missing_ok=True)
         raise
     rec = {"name": name, "url": url, "path": str(final), "bytes": final.stat().st_size,
+           "content_encoding": encoding or "identity",
            "sha256": sha256_file(final),
            "downloaded_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     mpath = dest_dir / "manifest.json"

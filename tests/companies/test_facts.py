@@ -161,6 +161,31 @@ def test_one_period_per_fiscal_year_across_names():
                         and float(e["val"]) == fact.value)) == periods[fy].start), (fx.name, name)
 
 
+def test_period_is_identified_by_end_date_start_mismatch_ignored():
+    # ruling R9: a 52/53-week filer tags one filing's durations with starts a day apart
+    cj = company(
+        OperatingIncomeLoss=[dur("2018-12-30", "2019-12-28", 7, "2020-02-20")],
+        NetCashProvidedByUsedInOperatingActivities=[
+            dur("2018-12-29", "2019-12-28", 9, "2020-02-20")],
+        NetCashProvidedByUsedInInvestingActivities=[
+            dur("2018-12-30", "2019-12-28", -4, "2020-02-20")],
+        Assets=[inst("2019-12-28", 100, "2020-02-20")])
+    f, periods = annual_facts(cj), annual_periods(cj)
+    assert (f["op_income"][2019].value, f["cfo"][2019].value, f["cfi"][2019].value,
+            f["assets"][2019].value) == (7.0, 9.0, -4.0, 100.0)
+    assert periods[2019].competing == 1 and not f["cfo"][2019].collision
+    assert periods[2019].end == date(2019, 12, 28)
+    assert periods[2019].start == date(2018, 12, 29)      # earliest start on a same-filing tie
+
+
+def test_start_mismatch_keeps_first_reported_duration_per_tag():
+    # two qualifying durations of one tag ending on the same date: the first filed wins
+    f = annual_facts(company(OperatingIncomeLoss=[
+        dur("2018-12-29", "2019-12-28", 8, "2021-02-20"),
+        dur("2018-12-30", "2019-12-28", 7, "2020-02-20")]))
+    assert f["op_income"][2019].value == 7.0
+
+
 # ---- further rules -------------------------------------------------------------------------
 
 def test_tags_match_spec():
