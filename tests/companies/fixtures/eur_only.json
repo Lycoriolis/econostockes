@@ -1,0 +1,17 @@
+{
+  "cik": 1006,
+  "entityName": "Euro Co",
+  "facts": {
+    "us-gaap": {
+      "OperatingIncomeLoss": {"label": "OI", "description": "", "units": {"USD": [
+        {"start": "2017-01-01", "end": "2017-12-31", "val": 30, "accn": "0000001006-18-000001", "fy": 2017, "fp": "FY", "form": "10-K", "filed": "2018-03-01"}
+      ]}},
+      "Revenues": {"label": "Revenues", "description": "", "units": {"EUR": [
+        {"start": "2017-01-01", "end": "2017-12-31", "val": 400, "accn": "0000001006-18-000001", "fy": 2017, "fp": "FY", "form": "10-K", "filed": "2018-03-01"}
+      ]}},
+      "Assets": {"label": "Assets", "description": "", "units": {"EUR": [
+        {"end": "2017-12-31", "val": 900, "accn": "0000001006-18-000001", "fy": 2017, "fp": "FY", "form": "10-K", "filed": "2018-03-01"}
+      ]}}
+    }
+  }
+}

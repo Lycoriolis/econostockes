@@ -1,0 +1,15 @@
+{
+  "cik": 1003,
+  "entityName": "Continuing Co",
+  "facts": {
+    "us-gaap": {
+      "NetCashProvidedByUsedInFinancingActivities": {"label": "CFF", "description": "", "units": {"USD": [
+        {"start": "2018-01-01", "end": "2018-12-31", "val": -5, "accn": "0000001003-19-000001", "fy": 2018, "fp": "FY", "form": "10-K", "filed": "2019-03-01"}
+      ]}},
+      "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations": {"label": "CFF cont", "description": "", "units": {"USD": [
+        {"start": "2018-01-01", "end": "2018-12-31", "val": -4, "accn": "0000001003-19-000001", "fy": 2018, "fp": "FY", "form": "10-K", "filed": "2019-03-01"},
+        {"start": "2019-01-01", "end": "2019-12-31", "val": -6, "accn": "0000001003-20-000001", "fy": 2019, "fp": "FY", "form": "10-K", "filed": "2020-03-02"}
+      ]}}
+    }
+  }
+}

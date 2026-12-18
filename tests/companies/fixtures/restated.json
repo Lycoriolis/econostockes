@@ -1,0 +1,28 @@
+{
+  "cik": 1001,
+  "entityName": "Restated Co",
+  "facts": {
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {"label": "Shares", "description": "", "units": {"shares": [
+        {"end": "2021-02-01", "val": 1000, "accn": "0000001001-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-20"}
+      ]}}
+    },
+    "us-gaap": {
+      "Assets": {"label": "Assets", "description": "", "units": {"USD": [
+        {"end": "2019-12-31", "val": 80, "accn": "0000001001-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-20"},
+        {"end": "2020-06-30", "val": 95, "accn": "0000001001-20-000002", "fy": 2020, "fp": "Q2", "form": "10-Q", "filed": "2020-08-01"},
+        {"end": "2020-12-31", "val": 100, "accn": "0000001001-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-20", "frame": "CY2020Q4I"},
+        {"end": "2020-12-31", "val": 90, "accn": "0000001001-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-18"},
+        {"end": "2021-12-31", "val": 120, "accn": "0000001001-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-18", "frame": "CY2021Q4I"}
+      ]}},
+      "NetCashProvidedByUsedInOperatingActivities": {"label": "CFO", "description": "", "units": {"USD": [
+        {"start": "2020-01-01", "end": "2020-12-31", "val": 15, "accn": "0000001001-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-20"},
+        {"start": "2020-01-01", "end": "2020-12-31", "val": 14, "accn": "0000001001-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-18"},
+        {"start": "2021-01-01", "end": "2021-12-31", "val": 18, "accn": "0000001001-22-000001", "fy": 2021, "fp": "FY", "form": "10-K", "filed": "2022-02-18", "frame": "CY2021"}
+      ]}},
+      "AccountsPayableCurrent": {"label": "AP", "description": "", "units": {"USD": [
+        {"end": "2020-12-31", "val": 7, "accn": "0000001001-21-000001", "fy": 2020, "fp": "FY", "form": "10-K", "filed": "2021-02-20"}
+      ]}}
+    }
+  }
+}
