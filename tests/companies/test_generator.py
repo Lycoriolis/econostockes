@@ -10,7 +10,7 @@ from scipy import stats
 
 from econostockes.companies.inference import coef_test
 from econostockes.companies.models import fit_model
-from econostockes.companies.panel import CompanyPanel
+from econostockes.companies.panel import CompanyPanel, _sigma
 
 FIRST_YEAR = 2009
 QUIET = dict(rho=0.0, gamma=0.0, c=0.0, beta=0.0, c0=0.0, theta=0.0, p_ar=0.0, s_ar=0.0,
@@ -88,9 +88,14 @@ def test_mask_is_respected():
     for k in ("I", "S", "P", "R"):
         assert np.all(np.isfinite(out[k][mask])) and np.all(np.isnan(out[k][~mask])), k
     np.testing.assert_allclose(out["R"][mask] - out["P"][mask], 0.08)
-    # sigma_t: sample sd (ddof 1) of observed R over t, t-1, t-2 when at least two exist
+    # sigma_t: sample sd (ddof 1) of R over t and the consecutive observed years before it
+    # (at most t-2) when that gives at least two values; a masked year ends the walk
     for i, t in [(i, t) for i in range(80) for t in range(14)]:
-        window = [out["R"][i, s] for s in range(max(t - 2, 0), t + 1) if mask[i, s]]
+        window = []
+        for s in range(t, max(t - 3, -1), -1):
+            if not mask[i, s]:
+                break
+            window.append(out["R"][i, s])
         if mask[i, t] and len(window) >= 2:
             assert out["sigma"][i, t] == pytest.approx(np.std(window, ddof=1), rel=1e-12)
         else:
@@ -223,21 +228,58 @@ def test_sp_corr_correlates_same_year_innovations_of_s_and_p():
             fluidnet.company_panel(mask[:3], params | dict(sp_corr=bad), 0)
 
 
-# sha256 of I, S, P, R, sigma for (sample_mask(40, 12, seed=9), seed 19003) recorded from the
-# generator before ruling R13 added sp_corr (commit 1a41d2a)
-BEFORE_R13 = {
+# sha256 of I, S, P, R, sigma for (sample_mask(40, 12, seed=9), seed 19003). First recorded
+# from the generator before ruling R13 added sp_corr (commit 1a41d2a); re-recorded in Task 5
+# fix round 1, when sigma stopped reaching across masked years. That fix changed only sigma
+# in the drag world and only sigma and I in the viscosity world; S, P and R kept their hashes.
+FINGERPRINTS = {
     "drag": (dict(c=0.05, beta=2.0),
-             "3fbbb735817f519e37740fffa4044d119ec832543b48868d0a73a17635dddd8d"),
+             "ba923d96cdd5e4342bf1cdcc6746218c5aa91772443a0e6cdcf2d645d0936581"),
     "viscosity_payout": (dict(c0=0.3, theta=20.0, payout=0.05),
-                         "fadf12e9d68f814fde9ba3117bbeda5ae08889d5012980fe1b6c1823709ea460"),
+                         "e162f3652887067858cfe6d8a5e6076657a06f3526b8ddc5ead17c9314064c89"),
 }
+FIELDS = ("I", "S", "P", "R", "sigma")
 
 
-@pytest.mark.parametrize("world", sorted(BEFORE_R13))
+@pytest.mark.parametrize("world", sorted(FINGERPRINTS))
 @pytest.mark.parametrize("explicit", [False, True])
-def test_zero_sp_corr_is_bit_identical_to_the_generator_before_r13(world, explicit):
-    extra, digest = BEFORE_R13[world]
-    params = WORLD | extra | (dict(sp_corr=0.0) if explicit else {})
-    out = fluidnet.company_panel(sample_mask(40, 12, seed=9), params, 19003)
-    blob = b"".join(np.ascontiguousarray(out[k]).tobytes() for k in ("I", "S", "P", "R", "sigma"))
+def test_zero_sp_corr_is_bit_identical_to_leaving_it_out(world, explicit):
+    extra, digest = FINGERPRINTS[world]
+    mask = sample_mask(40, 12, seed=9)
+    out = fluidnet.company_panel(mask, WORLD | extra | (dict(sp_corr=0.0) if explicit else {}),
+                                 19003)
+    blob = b"".join(np.ascontiguousarray(out[k]).tobytes() for k in FIELDS)
     assert hashlib.sha256(blob).hexdigest() == digest
+    default = fluidnet.company_panel(mask, WORLD | extra, 19003)
+    for k in FIELDS:
+        np.testing.assert_array_equal(out[k], default[k])
+
+
+def panel_sigma(r, mask):
+    """sigma by econostockes.companies.panel._sigma on the observed company-years of `mask`."""
+    ci, ti = np.nonzero(mask)
+    row = np.full(mask.shape, -1, dtype=np.int64)
+    row[ci, ti] = np.arange(len(ci))
+    prev = np.where(ti > 0, row[ci, np.maximum(ti - 1, 0)], -1)
+    out = np.full(mask.shape, np.nan)
+    out[ci, ti] = _sigma(r[ci, ti], prev)
+    return out
+
+
+REVIEW_MASK = np.array([[True, True, False, True, True, True]])
+
+
+@pytest.mark.parametrize("mask", [
+    REVIEW_MASK,
+    sample_mask(300, 14, seed=12, gap_share=0.6),
+    sample_mask(300, 14, seed=13, gap_share=1.0),
+    np.random.default_rng(14).random((300, 14)) < 0.7,
+], ids=["review", "gaps60", "gaps100", "scattered"])
+def test_sigma_is_the_panels_sigma(mask):
+    out = fluidnet.company_panel(mask, WORLD | dict(c0=0.3, theta=20.0), 15)
+    want = panel_sigma(out["R"], mask)
+    np.testing.assert_array_equal(np.isnan(out["sigma"]), np.isnan(want))
+    ok = np.isfinite(want)
+    np.testing.assert_allclose(out["sigma"][ok], want[ok], rtol=1e-12, atol=0)
+    if mask is REVIEW_MASK:   # the gap at year 2 leaves sigma_3 missing, as in the panel
+        assert np.isnan(out["sigma"][0, 3]) and np.isfinite(out["sigma"][0, 4])

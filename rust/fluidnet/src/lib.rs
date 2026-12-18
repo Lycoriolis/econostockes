@@ -329,8 +329,8 @@ mod python {
     /// every ``u`` is a unit-variance Student-t shock with ``t_df`` degrees of freedom (normal
     /// for ``t_df = inf``), so the scales are stationary standard deviations and the ``*_ar``
     /// lag-1 autocorrelations. ``sigma_{t-1}`` is the panel's ``sigma_prev``: sd (ddof 1) of the
-    /// observed ``R`` over ``t-1 .. t-3`` when two or more are observed (else of the latent
-    /// ``R``). ``sp_corr`` is the correlation of the same-year innovations of ``S`` and ``P``
+    /// observed ``R`` of ``t-1`` and the consecutive observed years before it (at most ``t-3``;
+    /// a masked year ends the walk) when that gives two or more (else of the latent ``R``). ``sp_corr`` is the correlation of the same-year innovations of ``S`` and ``P``
     /// (ruling R13; 0 leaves the draws unchanged). Companies are simulated every year after a
     /// burn-in; the mask only hides years.
     ///
@@ -346,8 +346,9 @@ mod python {
     ///         ``(seed, 0)``.
     ///
     /// Returns a dict of float64 arrays (companies, years), NaN where ``mask`` is false:
-    ///     I, S, P, R, and sigma (``sigma_t``, sd of observed R over ``t, t-1, t-2``; NaN with
-    ///     fewer than two), so ``sigma[:, t - 1]`` is row ``t``'s ``sigma_prev``.
+    ///     I, S, P, R, and sigma (``sigma_t`` as ``panel._sigma`` forms it: sd of R over ``t``
+    ///     and the consecutive observed years before it, at most ``t-2``; NaN with fewer than
+    ///     two), so ``sigma[:, t - 1]`` is row ``t``'s ``sigma_prev``.
     #[pyfunction]
     #[pyo3(signature = (mask, params, seed))]
     fn company_panel<'py>(

@@ -27,12 +27,13 @@
 //!   operating cash flow and operating income overlap of spec 5.4. `u_S` mixes `u_P` with an
 //!   independent shock `z` (a 2x2 Cholesky factor), so it keeps unit variance; with Student-t
 //!   shocks its marginal is a mix of two t draws, not itself a t. At `sp_corr = 0` `u_S = z`
-//!   exactly, the draws are unchanged and the panel is bit-identical to the generator before
-//!   R13. The stationary starts of `P` and `S` are drawn independently; the burn-in brings in
+//!   exactly: the draws are unchanged and the panel is bit-identical to leaving `sp_corr` out. The stationary starts of `P` and `S` are drawn independently; the burn-in brings in
 //!   the stationary cross-correlation `sp_corr sqrt((1 - p_ar^2)(1 - s_ar^2)) / (1 - p_ar s_ar)`.
-//! - `sigma_{t-1}` is what the panel calls `sigma_prev` (`panel._sigma`): the sample standard
-//!   deviation (ddof 1) of the *observed* `R` over years `t-1, t-2, t-3`, when at least two of
-//!   them are observed. Otherwise (the first years, or after a gap) the fluid term uses the same
+//! - `sigma_{t-1}` is what the panel calls `sigma_prev` (`panel._sigma` lagged): the sample
+//!   standard deviation (ddof 1) of the *observed* `R` of year `t-1` and the years before it
+//!   reached through consecutive observed years only (at most `t-1, t-2, t-3`), when that gives
+//!   at least two values; a masked year ends the walk, as a missing row breaks the panel's lag
+//!   chain (fix round 1). Otherwise (the first years, or after a gap) the fluid term uses the same
 //!   statistic over the latent, always-simulated `R`. Rows the models fit always have an observed
 //!   `sigma_prev`, so on them the planted term is exactly the term the fit sees.
 //!
@@ -224,8 +225,9 @@ pub struct Panel {
     pub own_cash: Array2<f64>,
     pub pull: Array2<f64>,
     pub ret: Array2<f64>,
-    /// `sigma_t`: sd (ddof 1) of observed `R` over `t, t-1, t-2` when at least two are observed
-    /// and year `t` is; the column before a row is that row's `sigma_prev`.
+    /// `sigma_t` (`observed_sigma`): sd (ddof 1) of `R` over `t` and the consecutive observed
+    /// years before it (at most `t-2`), NaN with fewer than two or where year `t` is masked; the
+    /// column before a row is that row's `sigma_prev`.
     pub sigma: Array2<f64>,
 }
 
@@ -314,18 +316,14 @@ fn simulate_company(
     };
     for step in 0..BURN_IN + years {
         let year = step.checked_sub(BURN_IN);
-        // sigma_{t-1}: observed R over t-1, t-2, t-3, else latent R over the same years
-        let observed: Vec<f64> = match year {
-            Some(t) => (t.saturating_sub(3)..t)
-                .filter(|&s| mask[s])
-                .map(|s| out.ret[s])
-                .collect(),
-            None => Vec::new(),
-        };
+        // sigma_{t-1}: the observed sigma of year t-1 (the row's sigma_prev), else the same
+        // statistic over the latent R of t-1, t-2, t-3
+        let observed = year
+            .and_then(|t| t.checked_sub(1))
+            .map(|prev| out.sigma[prev])
+            .filter(|v| v.is_finite());
         let latent = &latent_r[latent_r.len().saturating_sub(3)..];
-        let sigma_prev = sd_ddof1(&observed)
-            .or_else(|| sd_ddof1(latent))
-            .unwrap_or(0.0);
+        let sigma_prev = observed.or_else(|| sd_ddof1(latent)).unwrap_or(0.0);
         let k = p.c + p.c0 * (-p.theta * sigma_prev).clamp(-EXP_CAP, EXP_CAP).exp();
         let fluid = forchheimer_inverse(k * pull, p.beta) - p.payout * pull;
         let level = year.map_or(0.0, |t| levels[t]);
@@ -348,15 +346,22 @@ fn simulate_company(
             out.own_cash[t] = own;
             out.pull[t] = pull;
             out.ret[t] = pull + R_LEVEL;
-        }
-    }
-    for t in 0..years {
-        if mask[t] {
-            let window = &out.ret[t.saturating_sub(2)..=t];
-            out.sigma[t] = sd_ddof1(window).unwrap_or(f64::NAN);
+            out.sigma[t] = observed_sigma(&out.ret, mask, t).unwrap_or(f64::NAN);
         }
     }
     out
+}
+
+/// `sigma_t` as `panel._sigma` forms it: sd (ddof 1) of `R` over year `t` and the years before
+/// it reached through consecutive observed years only (at most `t, t-1, t-2`), when that gives
+/// at least two values. A masked year ends the walk: after a gap at `t-1`, `sigma_t` is `None`.
+fn observed_sigma(ret: &[f64], mask: &[bool], t: usize) -> Option<f64> {
+    let window: Vec<f64> = (t.saturating_sub(2)..=t)
+        .rev()
+        .take_while(|&s| mask[s])
+        .map(|s| ret[s])
+        .collect();
+    sd_ddof1(&window)
 }
 
 /// Simulates a panel of the mask's shape (companies in parallel; see the module comment).
@@ -443,6 +448,25 @@ mod tests {
         let var = draws.iter().map(|z| (z - mean).powi(2)).sum::<f64>() / n as f64;
         assert!((mean - shape).abs() < 0.02, "mean {mean}");
         assert!((var - shape).abs() < 0.05, "variance {var}");
+    }
+
+    #[test]
+    fn observed_sigma_walks_back_through_consecutive_years_only() {
+        let mask = [true, true, false, true, true, true];
+        let ret = [0.1, 0.3, f64::NAN, 0.2, 0.5, 0.9];
+        let want = [
+            None,
+            sd_ddof1(&[0.1, 0.3]),
+            None,
+            None,
+            sd_ddof1(&[0.2, 0.5]),
+            sd_ddof1(&[0.2, 0.5, 0.9]),
+        ];
+        for (t, w) in want.iter().enumerate() {
+            if mask[t] {
+                assert_eq!(observed_sigma(&ret, &mask, t), *w, "t {t}");
+            }
+        }
     }
 
     #[test]
