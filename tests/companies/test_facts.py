@@ -8,9 +8,11 @@ import numpy as np
 import pytest
 
 from econostockes.companies.facts import (
+    STOCKS,
     TAGS,
     FactTable,
     annual_facts,
+    annual_periods,
     extract_all,
     fiscal_year_label,
     tag_choices,
@@ -74,7 +76,8 @@ def test_tag_fallback_order_and_flag():
 
 
 def test_fiscal_year_collision_keeps_later_period():
-    f = annual_facts(load_fixture("fy_change.json"))   # two annual periods labelled 2018
+    # two annual periods labelled 2018, both first filed in the same 10-K (ruling R7)
+    f = annual_facts(load_fixture("fy_change.json"))
     assert f["assets"][2018].end == date(2018, 12, 31)
     assert f["assets"][2018].value == 115.0 and f["assets"][2018].collision
     assert f["cfo"][2018].end == date(2018, 12, 31)
@@ -82,7 +85,7 @@ def test_fiscal_year_collision_keeps_later_period():
     assert f["assets"][2017].value == 100.0 and not f["assets"][2017].collision
 
 
-def test_10ka_used_only_when_no_10k():
+def test_first_filed_wins_10k_and_10ka():
     f = annual_facts(load_fixture("amended.json"))
     assert f["op_income"][2017].form == "10-K"
     assert f["op_income"][2017].value == 50.0
@@ -112,6 +115,50 @@ def test_same_day_10k_beats_10ka():
         dur("2017-01-01", "2017-12-31", 450, "2018-03-01", form="10-K/A"),
         dur("2017-01-01", "2017-12-31", 440, "2018-03-01", form="10-K")]))
     assert (f["costs_and_expenses"][2017].value, f["costs_and_expenses"][2017].form) == (440.0, "10-K")
+
+
+def test_collision_first_filed_period_wins_for_flows():
+    # reviewer's probe (ruling R7): FY2022 CFO 11 from the 2022-08-30 10-K is not rewritten by
+    # the recast Dec-2022 period first filed on 2024-02-28
+    f = annual_facts(load_fixture("fy_recast.json"))
+    assert (f["cfo"][2022].value, f["cfo"][2022].end) == (11.0, date(2022, 6, 30))
+    assert f["cfo"][2022].filed == date(2022, 8, 30) and f["cfo"][2022].collision
+    assert f["cfo"][2023].value == 13.0 and not f["cfo"][2023].collision
+
+
+def test_collision_first_filed_period_wins_for_instants():
+    f = annual_facts(load_fixture("fy_recast.json"))
+    assert (f["assets"][2022].value, f["assets"][2022].end) == (110.0, date(2022, 6, 30))
+    assert f["assets"][2021].value == 100.0 and f["assets"][2023].value == 130.0
+
+
+def test_collision_in_one_filing_keeps_later_period():
+    f = annual_facts(company(
+        OperatingIncomeLoss=[dur("2017-07-01", "2018-06-30", 1, "2019-03-01"),
+                             dur("2018-01-01", "2018-12-31", 2, "2019-03-01")],
+        Assets=[inst("2018-06-30", 10, "2019-03-01"), inst("2018-12-31", 20, "2019-03-01")]))
+    assert (f["op_income"][2018].value, f["assets"][2018].value) == (2.0, 20.0)
+    assert annual_periods(company(
+        OperatingIncomeLoss=[dur("2017-07-01", "2018-06-30", 1, "2019-03-01"),
+                             dur("2018-01-01", "2018-12-31", 2, "2019-03-01")]))[2018].competing == 2
+
+
+def test_one_period_per_fiscal_year_across_names():
+    # Revenues exists only for the losing Dec-2022 period, so it is missing for 2022,
+    # never taken from a different period than cfo and assets
+    f = annual_facts(load_fixture("fy_recast.json"))
+    assert 2022 not in f["revenue"] and f["revenue"][2023].value == 950.0
+    for fx in sorted(FIXTURES.glob("*.json")):
+        cj = json.loads(fx.read_text())
+        periods, facts = annual_periods(cj), annual_facts(cj)
+        for name, per in facts.items():
+            for fy, fact in per.items():
+                assert fact.end == periods[fy].end, (fx.name, name, fy)
+                if name not in STOCKS:
+                    assert (date.fromisoformat(next(
+                        e["start"] for e in cj["facts"]["us-gaap"][fact.tag]["units"]["USD"]
+                        if e.get("start") and e["end"] == fact.end.isoformat()
+                        and float(e["val"]) == fact.value)) == periods[fy].start), (fx.name, name)
 
 
 # ---- further rules -------------------------------------------------------------------------
@@ -209,7 +256,7 @@ def row(table, cik, fy):
 def test_extract_all_builds_table(tmp_path):
     t = extract_all(build_zip(tmp_path / "companyfacts.zip"))
     assert t.cik.dtype == np.int64 and t.fy.dtype == np.int32
-    assert sorted(set(t.cik.tolist())) == [1001, 1002, 1003, 1004, 1005, 1006]
+    assert sorted(set(t.cik.tolist())) == [1001, 1002, 1003, 1004, 1005, 1006, 1007]
     r = row(t, 1001, 2020)
     assert t.values["assets"][r] == 100.0
     assert math.isnan(t.values["cff"][r]) and t.tag_used["cff"][r] == -1
@@ -219,8 +266,14 @@ def test_extract_all_builds_table(tmp_path):
     assert t.values["cff"][r] == -6.0 and t.tag_used["cff"][r] == 1
     assert t.continuing_fallback("cff")[r]
     assert not t.continuing_fallback("cff")[row(t, 1003, 2018)]
-    assert t.collisions[row(t, 1004, 2018)] == 2              # assets and cfo
+    assert t.collisions[row(t, 1004, 2018)] == 1              # one losing period
     assert t.collisions[row(t, 1004, 2019)] == 0
+    assert t.period_end.dtype == np.dtype("datetime64[D]")
+    r = row(t, 1007, 2022)
+    assert t.period_start[r] == np.datetime64("2021-07-01")
+    assert t.period_end[r] == np.datetime64("2022-06-30")
+    assert (t.values["cfo"][r], t.values["assets"][r]) == (11.0, 110.0)
+    assert math.isnan(t.values["revenue"][r]) and t.collisions[r] == 1
     assert np.all(np.diff(t.cik * 10_000 + t.fy) > 0)         # sorted, one row per company-year
 
 
@@ -248,7 +301,7 @@ def test_extract_all_never_writes_to_disk(tmp_path, monkeypatch):
     before = sorted(p.name for p in tmp_path.rglob("*"))
     t = extract_all(zpath)
     assert sorted(p.name for p in tmp_path.rglob("*")) == before
-    assert len(opened) == 6 and len(t.cik) > 0                 # one open per member
+    assert len(opened) == len(list(FIXTURES.glob("*.json"))) and len(t.cik) > 0  # one per member
 
 
 def test_fact_table_round_trip(tmp_path):
@@ -258,6 +311,8 @@ def test_fact_table_round_trip(tmp_path):
     np.testing.assert_array_equal(t.cik, u.cik)
     np.testing.assert_array_equal(t.fy, u.fy)
     np.testing.assert_array_equal(t.collisions, u.collisions)
+    np.testing.assert_array_equal(t.period_start, u.period_start)
+    np.testing.assert_array_equal(t.period_end, u.period_end)
     assert set(u.values) == set(TAGS) == set(u.tag_used)
     for name in TAGS:
         np.testing.assert_array_equal(t.values[name], u.values[name])

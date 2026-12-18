@@ -4,15 +4,17 @@ Rules (spec 4.2, plan Task 2):
 - A fact's period comes from its own start/end dates; the `fy`/`fp` fields describe the filing
   and are ignored.
 - Flows: a us-gaap fact in unit USD from a 10-K or 10-K/A whose start-end span is 335-395 days.
-- Stocks: a USD instant from a 10-K or 10-K/A whose date equals the end of a qualifying annual
-  duration of the same company (from any flow tag in TAGS). A company with no qualifying
-  duration ending on a date has no usable instants at that date.
+- Stocks: a USD instant from a 10-K or 10-K/A, dated at the end of the company's annual period.
 - As first reported: per (tag, period) the earliest-filed 10-K or 10-K/A, so no later filing
   ever rewrites an earlier year (ruling R6). On equal filing dates the 10-K is preferred, then
   the smaller accession.
 - Fiscal year = calendar year of the period end; ends in January-May belong to the previous
-  year. When two periods of one tag get the same label (a fiscal-year-end change), the period
-  ending later is kept and the fact is marked as a collision.
+  year.
+- One annual period per (company, fiscal year), chosen once from the qualifying durations of
+  all flow tags in TAGS (ruling R7): the period first filed earliest wins; when the competing
+  periods were first filed on the same date, the period ending later wins. Every logical name
+  takes its value from that period only (flows: that exact duration; stocks: the instant at
+  its end), so one fiscal year never mixes period ends. Instants at other dates are not used.
 - Within a logical name the first tag in fallback order that has the fiscal year wins. The
   total cash-flow names (cfi, cfo, cff) fall back last to their continuing-operations tag,
   and such facts carry continuing_fallback=True.
@@ -75,7 +77,15 @@ class Fact:
     filed: dt.date
     form: str
     continuing_fallback: bool
-    collision: bool = False      # another annual period of this tag had the same fiscal year
+    collision: bool = False      # another annual period of the company had the same label
+
+
+@dataclasses.dataclass(frozen=True)
+class AnnualPeriod:
+    start: dt.date
+    end: dt.date
+    first_filed: dt.date         # earliest qualifying filing of any flow tag for this period
+    competing: int               # number of qualifying annual periods with this label (>= 1)
 
 
 def tag_choices(name: str) -> tuple[str, ...]:
@@ -122,57 +132,73 @@ def _first_reports(entries: list[dict], *, duration: bool) -> dict:
     return best
 
 
-def _by_fiscal_year(best: dict, tag: str, *, duration: bool, allowed_ends=None
-                    ) -> dict[int, Fact]:
-    """Per fiscal year, the period ending latest (ties: the first-reported); collisions marked."""
+def _choose_periods(flow_best: dict[str, dict]) -> dict[int, AnnualPeriod]:
+    """Fiscal year -> the winning annual period (ruling R7).
+
+    Rank: earliest first filing, then the later end, then the smaller first accession, then
+    the earlier start.
+    """
+    first: dict = {}
+    for best in flow_best.values():
+        for key, (rank, _) in best.items():
+            if key not in first or rank < first[key]:
+                first[key] = rank
     groups: dict[int, list] = {}
-    for key, (rank, e) in best.items():
-        end = key[1] if duration else key
-        if allowed_ends is not None and end not in allowed_ends:
-            continue
-        groups.setdefault(fiscal_year_label(end), []).append((end, rank, e))
+    for (start, end), rank in first.items():
+        groups.setdefault(fiscal_year_label(end), []).append((start, end, rank))
     out = {}
-    for fy, cands in groups.items():
-        end, rank, e = min(cands, key=lambda c: (-c[0].toordinal(), c[1]))
-        out[fy] = Fact(value=float(e["val"]), tag=tag, end=end, filed=rank[0], form=e["form"],
-                       continuing_fallback=False, collision=len(cands) > 1)
+    for fy, cands in sorted(groups.items()):
+        start, end, rank = min(cands, key=lambda c: (c[2][0], -c[1].toordinal(), c[2][2], c[0]))
+        out[fy] = AnnualPeriod(start=start, end=end, first_filed=rank[0], competing=len(cands))
     return out
+
+
+def _annual(company_json: dict) -> tuple[dict[str, dict[int, Fact]], dict[int, AnnualPeriod]]:
+    flow_best = {t: _first_reports(_usd_entries(company_json, t), duration=True)
+                 for t in FLOW_TAGS}
+    stock_best = {t: _first_reports(_usd_entries(company_json, t), duration=False)
+                  for t in STOCK_TAGS}
+    periods = _choose_periods(flow_best)
+    out: dict[str, dict[int, Fact]] = {}
+    for name in TAGS:
+        merged: dict[int, Fact] = {}
+        for fy, p in periods.items():
+            key = p.end if name in STOCKS else (p.start, p.end)
+            for i, tag in enumerate(tag_choices(name)):
+                hit = (stock_best if name in STOCKS else flow_best)[tag].get(key)
+                if hit is not None:
+                    rank, e = hit
+                    merged[fy] = Fact(value=float(e["val"]), tag=tag, end=p.end, filed=rank[0],
+                                      form=e["form"], continuing_fallback=i >= len(TAGS[name]),
+                                      collision=p.competing > 1)
+                    break
+        out[name] = merged
+    return out, periods
 
 
 def annual_facts(company_json: dict) -> dict[str, dict[int, Fact]]:
     """Per logical name in TAGS, fiscal year -> the as-first-reported annual Fact."""
-    per_tag: dict[str, dict[int, Fact]] = {}
-    annual_ends: set[dt.date] = set()
-    for tag in FLOW_TAGS:
-        best = _first_reports(_usd_entries(company_json, tag), duration=True)
-        annual_ends.update(end for _, end in best)
-        per_tag[tag] = _by_fiscal_year(best, tag, duration=True)
-    for tag in STOCK_TAGS:
-        best = _first_reports(_usd_entries(company_json, tag), duration=False)
-        per_tag[tag] = _by_fiscal_year(best, tag, duration=False, allowed_ends=annual_ends)
+    return _annual(company_json)[0]
 
-    out: dict[str, dict[int, Fact]] = {}
-    for name in TAGS:
-        merged: dict[int, Fact] = {}
-        for i, tag in enumerate(tag_choices(name)):
-            fallback = i >= len(TAGS[name])
-            for fy, fact in per_tag[tag].items():
-                if fy not in merged:
-                    merged[fy] = dataclasses.replace(fact, continuing_fallback=fallback)
-        out[name] = dict(sorted(merged.items()))
-    return out
+
+def annual_periods(company_json: dict) -> dict[int, AnnualPeriod]:
+    """Fiscal year -> the company's annual period for that label (ruling R7)."""
+    return _annual(company_json)[1]
 
 
 @dataclasses.dataclass(frozen=True)
 class FactTable:
-    """One row per (cik, fiscal year) with at least one annual fact.
+    """One row per (cik, fiscal year) with an annual period (ruling R7).
 
-    values[name]: float64, NaN when missing. tag_used[name]: int8 index into tag_choices(name),
-    -1 when missing. collisions: per row, how many logical names took their value from a fiscal
-    year that had more than one annual period (the later one kept).
+    period_start, period_end: datetime64[D], the row's annual period; every value in the row
+    belongs to it. values[name]: float64, NaN when missing. tag_used[name]: int8 index into
+    tag_choices(name), -1 when missing. collisions: per row, how many other qualifying annual
+    periods had the same fiscal-year label and lost (0 in the usual case).
     """
     cik: np.ndarray
     fy: np.ndarray
+    period_start: np.ndarray
+    period_end: np.ndarray
     values: dict[str, np.ndarray]
     tag_used: dict[str, np.ndarray]
     collisions: np.ndarray
@@ -184,7 +210,8 @@ class FactTable:
         return self.tag_used[name] >= len(TAGS[name])
 
     def save(self, path) -> None:
-        arrays = {"cik": self.cik, "fy": self.fy, "collisions": self.collisions}
+        arrays = {"cik": self.cik, "fy": self.fy, "period_start": self.period_start,
+                  "period_end": self.period_end, "collisions": self.collisions}
         for name in TAGS:
             arrays[f"value__{name}"] = self.values[name]
             arrays[f"tag_used__{name}"] = self.tag_used[name]
@@ -197,7 +224,8 @@ class FactTable:
             for name in TAGS:
                 if tuple(z[f"tags__{name}"].tolist()) != tag_choices(name):
                     raise ValueError(f"{path}: tags of {name!r} differ from facts.TAGS")
-            return cls(cik=z["cik"], fy=z["fy"], collisions=z["collisions"],
+            return cls(cik=z["cik"], fy=z["fy"], period_start=z["period_start"],
+                       period_end=z["period_end"], collisions=z["collisions"],
                        values={n: z[f"value__{n}"] for n in TAGS},
                        tag_used={n: z[f"tag_used__{n}"] for n in TAGS})
 
@@ -213,6 +241,7 @@ def extract_all(zip_path, *, ciks: set[int] | None = None) -> FactTable:
     """Read companyfacts.zip one member at a time (never extracted to disk) into a FactTable."""
     names = list(TAGS)
     rows: list[tuple[int, int]] = []
+    spans: list[tuple[dt.date, dt.date]] = []
     vals: list[list[float]] = []
     used: list[list[int]] = []
     coll: list[int] = []
@@ -230,15 +259,16 @@ def extract_all(zip_path, *, ciks: set[int] | None = None) -> FactTable:
             cik = int(company["cik"]) if company["cik"] is not None else int(m.group(1))
             if ciks is not None and cik not in ciks:
                 continue
-            facts = annual_facts(company)
+            facts, periods = _annual(company)
             del company
-            for fy in sorted({fy for per in facts.values() for fy in per}):
+            for fy, p in periods.items():
                 got = [facts[n].get(fy) for n in names]
                 rows.append((cik, fy))
+                spans.append((p.start, p.end))
                 vals.append([np.nan if f is None else f.value for f in got])
                 used.append([-1 if f is None else tag_choices(n).index(f.tag)
                              for n, f in zip(names, got)])
-                coll.append(sum(f is not None and f.collision for f in got))
+                coll.append(p.competing - 1)
     order = sorted(range(len(rows)), key=rows.__getitem__)
     cik_fy = np.array([rows[i] for i in order], dtype=np.int64).reshape(-1, 2)
     v = np.array([vals[i] for i in order], dtype=np.float64).reshape(-1, len(names))
@@ -246,6 +276,8 @@ def extract_all(zip_path, *, ciks: set[int] | None = None) -> FactTable:
     if len(np.unique(cik_fy, axis=0)) != len(cik_fy):
         raise ValueError("a CIK appears in more than one zip member")
     return FactTable(cik=cik_fy[:, 0].copy(), fy=cik_fy[:, 1].astype(np.int32),
+                     period_start=np.array([spans[i][0] for i in order], dtype="datetime64[D]"),
+                     period_end=np.array([spans[i][1] for i in order], dtype="datetime64[D]"),
                      values={n: v[:, j].copy() for j, n in enumerate(names)},
                      tag_used={n: u[:, j].copy() for j, n in enumerate(names)},
                      collisions=np.array([coll[i] for i in order], dtype=np.int16))

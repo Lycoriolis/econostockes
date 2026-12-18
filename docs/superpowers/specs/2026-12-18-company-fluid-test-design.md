@@ -69,6 +69,13 @@ discontinued operations), and its `fy`/`fp` fields describe the filing, not the 
 - Fiscal year label: the calendar year of the period end, except ends in January–May, which
   belong to the previous year (the Compustat convention).
 
+Controller rulings after approval (2026-12-18): R6, between a 10-K and a 10-K/A carrying the
+same tag and period, the earliest filed wins, and the 10-K is preferred only on equal filing
+dates. R7, each company and fiscal-year label gets one annual period, the one first filed
+earliest (the later-ending one only when both first appear on the same filing date), and every
+variable of that year takes its value from that period only. Both keep later filings from
+rewriting earlier years; see `docs/results/19-company-fluid-decisions.md`.
+
 ### 4.3 Variables (annual, US dollars; a missing value stays missing, never imputed)
 For company i and fiscal year t. "Total" cash-flow tags include discontinued operations; the
 continuing-operations tags are used only when no total is reported, and such rows are flagged.
