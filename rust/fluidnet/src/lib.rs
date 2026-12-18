@@ -1,8 +1,10 @@
 //! fluidnet: batched network fluid simulator (design spec sections 5 and 8).
 //!
-//! `sim` holds the integrator and `rng` the seeded random streams. With the `python` feature
-//! (maturin turns it on) this file adds the Python module `fluidnet` and its `simulate_batch`.
+//! `sim` holds the integrator, `companies` the Stage 19 synthetic company panels and `rng` the
+//! seeded random streams. With the `python` feature (maturin turns it on) this file adds the
+//! Python module `fluidnet` with `simulate_batch` and `company_panel`.
 
+pub mod companies;
 pub mod rng;
 pub mod sim;
 
@@ -10,9 +12,13 @@ pub mod sim;
 mod python {
     use ndarray::{ArrayView, ArrayViewD, Axis, Dimension, IxDyn};
     use numpy::{AllowTypeChange, IntoPyArray, PyArray3, PyArray4, PyArrayLikeDyn};
+    use std::collections::HashMap;
+
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
+    use pyo3::types::PyDict;
 
+    use crate::companies::{self, PanelParams};
     use crate::sim::{self, Drag, Inputs, Params, Scalars, SimConfig};
 
     type ArrayArg<'py> = PyArrayLikeDyn<'py, f64, AllowTypeChange>;
@@ -310,9 +316,71 @@ mod python {
         ))
     }
 
+    /// Simulate a synthetic company panel for the Stage 19 calibration (company spec 5.1-5.3, 6.1).
+    ///
+    /// Company ``i`` in year ``t``::
+    ///
+    ///     I_t = a_t + rho I_{t-1} + gamma S_{t-1} + g(k_t P_{t-1}; beta) - payout P_{t-1} + e_t
+    ///     k_t = c + c0 exp(-theta sigma_{t-1})
+    ///     P_t = p_ar P_{t-1} + p_scale sqrt(1 - p_ar^2) u     (likewise S with s_ar, s_scale
+    ///     R_t = P_t + 0.08                                     and e with e_ar, e_scale)
+    ///
+    /// ``a_t ~ N(0, year_sd)`` is shared by all companies; ``g`` solves ``x + beta |x| x = y``;
+    /// every ``u`` is a unit-variance Student-t shock with ``t_df`` degrees of freedom (normal
+    /// for ``t_df = inf``), so the scales are stationary standard deviations and the ``*_ar``
+    /// lag-1 autocorrelations. ``sigma_{t-1}`` is the panel's ``sigma_prev``: sd (ddof 1) of the
+    /// observed ``R`` over ``t-1 .. t-3`` when two or more are observed (else of the latent
+    /// ``R``). Companies are simulated every year after a burn-in; the mask only hides years.
+    ///
+    /// Inputs:
+    ///     mask (companies, years) bool: the company-years observed. Include the years used only
+    ///         as lags (a row's lagged values are NaN where the year before is masked).
+    ///     params: dict of floats. Required: rho, gamma, p_ar, s_ar, e_ar (each in (-1, 1)),
+    ///         t_df (>= 3, or inf), e_scale, p_scale, s_scale, year_sd (>= 0). Optional, 0 when
+    ///         left out: c (Darcy, drag), beta (drag, >= 0), c0 and theta (viscosity; give c or
+    ///         c0, not both), payout (>= 0, the pecking-order world). Unknown keys are refused.
+    ///     seed: company ``i`` draws from the stream ``(seed, i + 1)``, the year levels from
+    ///         ``(seed, 0)``.
+    ///
+    /// Returns a dict of float64 arrays (companies, years), NaN where ``mask`` is false:
+    ///     I, S, P, R, and sigma (``sigma_t``, sd of observed R over ``t, t-1, t-2``; NaN with
+    ///     fewer than two), so ``sigma[:, t - 1]`` is row ``t``'s ``sigma_prev``.
+    #[pyfunction]
+    #[pyo3(signature = (mask, params, seed))]
+    fn company_panel<'py>(
+        py: Python<'py>,
+        mask: PyArrayLikeDyn<'py, bool>,
+        params: HashMap<String, f64>,
+        seed: u64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let mask = mask.as_array();
+        if mask.ndim() != 2 {
+            return Err(value_error(format!(
+                "mask must have 2 axes (companies, years); got shape {:?}",
+                mask.shape()
+            )));
+        }
+        let mask = mask
+            .into_dimensionality::<ndarray::Ix2>()
+            .expect("rank checked");
+        let params = PanelParams::from_pairs(params.iter().map(|(k, v)| (k.as_str(), *v)))
+            .map_err(value_error)?;
+        let panel = py
+            .detach(|| companies::company_panel(mask, &params, seed))
+            .map_err(value_error)?;
+        let out = PyDict::new(py);
+        out.set_item("I", panel.inflow.into_pyarray(py))?;
+        out.set_item("S", panel.own_cash.into_pyarray(py))?;
+        out.set_item("P", panel.pull.into_pyarray(py))?;
+        out.set_item("R", panel.ret.into_pyarray(py))?;
+        out.set_item("sigma", panel.sigma.into_pyarray(py))?;
+        Ok(out)
+    }
+
     #[pymodule]
     fn fluidnet(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(simulate_batch, m)?)?;
+        m.add_function(wrap_pyfunction!(company_panel, m)?)?;
         Ok(())
     }
 }

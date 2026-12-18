@@ -31,6 +31,9 @@ uv run pytest tests/discovery/test_rust_simulator.py -v   # parity with the NumP
 
 - `src/sim.rs`: the integrator; its module comment states the law sub-step by sub-step.
 - `src/rng.rs`: Xoshiro256++ streams, one per `(seed, batch member)`.
+- `src/companies.rs`: Stage 19 synthetic company panels (`fluidnet.company_panel`, company spec
+  `docs/superpowers/specs/2026-12-18-company-fluid-test-design.md` 6.1); its module comment
+  states the law. Tested from Python in `tests/companies/test_generator.py`.
 - `src/lib.rs`: the Python binding; the docstring of `simulate_batch` gives every argument's
   shape and units (`help(fluidnet.simulate_batch)`).
 - `tests/simulator.rs`: conservation, exact continuity, `tau -> 0` gives Darcy, steady state,
