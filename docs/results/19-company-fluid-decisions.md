@@ -99,3 +99,62 @@ Every task appends its rulings here.
     consecutive-year pairs of panel rows of one company), on all panel rows and on the common
     rows. Nothing relates two variables; a test asserts that no key path pairs P or R with a
     flow (I, J, S, dK).
+
+### Task 6 (calibration and the frozen rules, `src/econostockes/companies/calibrate.py`)
+- Controller rulings carried here (2026-12-18):
+  - R12: every keep-rule run (`cv_keep`) gets fit-company, fit-year common rows only; on the
+    real panel nothing but the base model is ever fitted (below).
+  - R13: the S-P innovation correlation `sp_corr` cannot be estimated before freezing (it
+    relates P to a flow, spec 7.1). Power, false keeps, recovery and the payout world are
+    calibrated at sp_corr = 0, 0.5 and 0.8, all three recorded; the power the verdict uses is
+    the lowest of the three.
+  - R14: rho and the residual autocorrelation `e_ar` are set by indirect inference (below), not
+    by plugging the real residual autocorrelation in; the grid, the match and the mean bias of
+    c-hat at c_min are recorded in `frozen_rules.json`.
+  - Task 4 minors closed here: `frozen_rules.json` records the small-sample convention
+    `small_sample: "t(G-1), CGM per-part G/(G-1)(N-1)/(N-K)"`; the calibration refuses a panel
+    with fewer common fit companies than the 10 folds and any non-finite keep-rule gain, so
+    `cv_keep` never passes NaN silently.
+  - Task 3 note: the common mask is read from `panel.common`, never rebuilt, so an owner ruling
+    on the leverage pair before the full run changes the calibration with it.
+- Choices *(Claude's call, open to the owner; nothing with P has been fitted on real data)*:
+  - Real rows: `panel.common & is_fit & fiscal years 2012-2022` of the locked panel
+    (`allow_holdout=False`; an unlocked panel is refused).
+  - What is read from them (spec 7.1): P_{t-1} and S_{t-1} alone (sd, within-company lag-1
+    autocorrelation over consecutive common rows); the base model fitted once on a copy of the
+    panel with P, R, R_prev and sigma set to NaN (`blind`), giving rho-hat, gamma-hat, the sd of
+    its year effects, and its residuals' sd, kurtosis and lag-1 autocorrelation. gamma-hat and
+    the year-effect sd are base-model numbers beyond the residual moments the plan lists; they
+    involve no P. A test spies on every `fit_model` call: on real rows only `base`, with P
+    blinded.
+  - sd_P = sd (ddof 1) of P_{t-1} over those rows; c_min = 0.01 / sd_P.
+  - Synthetic layout: one synthetic company per real company, a row at each of its common fit
+    company-years, the generator's mask observing each row's year and the two before it (the
+    lags and sigma_{t-1}). Synthetic panels are winsorised as the real one is (I, S, R at their
+    1st/99th percentiles over the rows, P = clipped R minus its yearly median, sigma from
+    clipped R over consecutive observed years, then clipped), since the real statistics come
+    from winsorised data.
+  - Generator settings: p_ar, s_ar from the real autocorrelations; gamma and year_sd from the
+    base fit. (rho, e_ar) on the grid rho 0, 0.05, ..., 0.95 x e_ar -0.3, -0.25, ..., 0.85,
+    8 synthetic panels per point (the same seeds at every point), minimising
+    (mean rho-hat - real)^2 + (mean residual lag-1 autocorrelation - real)^2; t_df on that grid
+    from the residual kurtosis by the AR(1) inversion (`t_df_for`), then at the chosen point
+    the t_df in {3, 3.5, 4, 4.5, 5, 6, 7, 8, 10, 12, 15, 20, 30, 50, inf} whose mean synthetic
+    residual kurtosis is nearest the real one; e_scale, p_scale and s_scale start at the real
+    sds and are rescaled once by real over mean synthetic (winsorised) sd at the chosen point
+    (clipping shrinks them). A check at the final settings (50 panels) records every matched
+    statistic, real beside synthetic. A choice on a grid edge is flagged.
+  - Worlds (seeds `SeedSequence([19003, block, *keys])`): power of test 1 at c = c_min, 500 per
+    sp_corr, with the mean bias, relative bias and interval coverage of c-hat; false keeps in the
+    base world, 200 per sp_corr, running the ladder as frozen (Darcy vs base, drag vs the last
+    kept, viscosity on the last kept, `cv_keep`), with the size of test 1 and which model each
+    term was tested against; recovery, 100 per sp_corr, of drag planted at c = 5 c_min and
+    beta = 1 / (c sd_P) (beta |y| = 1 at a one-sd pull: the flow cut by 38%), and of viscosity
+    with theta = 2 / (q90 - q10 of synthetic sigma_{t-1}) and c0 giving 5 c_min at the median
+    sigma; the payout world, 200 per sp_corr, flows falling with P by c_min, with the share of
+    negative c-hat, of c < 0 at 5%, and of test 1 passing.
+  - Power is of test 1 alone (the plan's wording); test 2 (block permutation) is not part of
+    the power figure.
+  - `frozen_rules.json` is written once: the CLI refuses to replace it, and `--quick` or
+    `--stand-in` runs must write elsewhere. It records the sha256 of facts.npz,
+    submissions.zip and data_counts.json.
