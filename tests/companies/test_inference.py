@@ -36,27 +36,62 @@ def test_twoway_df_is_years_minus_one(make_panel):
     assert coef_test(fitted, "c")["df"] == 6
 
 
-def test_twoway_is_cameron_gelbach_miller(make_panel):
-    panel = make_panel(60, seed=21)
-    fitted = fit_model("cf_plus_darcy", panel, all_rows(panel))
-    X, e = fitted.X, fitted.residuals
+def _cgm_by_hand(X, e, firm, year):
+    """V_firm + V_year - V_firm-year, each with G/(G-1) (N-1)/(N-K), no eigenvalue fix."""
     n, k = X.shape
     bread = np.linalg.inv(X.T @ X)
     scores = X * e[:, None]
     parts = []
-    for groups in (panel.cik, panel.fy, np.column_stack([panel.cik, panel.fy])):
+    for groups in (firm, year, np.column_stack([firm, year])):
         meat, g = _cluster_meat(scores, groups)
         parts.append(g / (g - 1) * (n - 1) / (n - k) * bread @ meat @ bread)
-    expected = parts[0] + parts[1] - parts[2]
+    return parts[0] + parts[1] - parts[2]
+
+
+@pytest.mark.parametrize("seed", [21, 34, 35])
+def test_twoway_is_cameron_gelbach_miller(make_panel, monkeypatch, seed):
+    from econostockes.companies import inference
+    panel = make_panel(60, gap_share=0.3, seed=seed)
+    fitted = fit_model("cf_plus_darcy", panel, all_rows(panel))
+    X, e = fitted.X, fitted.residuals
+    expected = _cgm_by_hand(X, e, panel.cik, panel.fy)
+    # the raw sandwich, compared entry by entry (no PSD branch can skip it)
+    monkeypatch.setattr(inference, "PSD_TOL", np.inf)
+    raw = twoway_clustered(X, e, panel.cik, panel.fy)
+    monkeypatch.undo()
+    assert not raw.psd_fixed
+    assert np.allclose(raw[0], expected, rtol=1e-9, atol=1e-15 * abs(expected).max())
+    # with the default tolerance: the eigenvalue fix of the same matrix, by hand
     res = twoway_clustered(X, e, panel.cik, panel.fy)
     cov, df = res
-    lam = np.linalg.eigvalsh(expected)
-    if lam.min() >= -1e-10 * abs(lam).max():
-        assert not res.psd_fixed
-        assert np.allclose(cov, expected, rtol=1e-8, atol=1e-14)
-    else:
-        assert res.psd_fixed
+    lam, vecs = np.linalg.eigh(expected)
+    assert res.psd_fixed == bool(lam.min() < -1e-10 * abs(lam).max())
+    clipped = (vecs * np.clip(lam, 0, None)) @ vecs.T if res.psd_fixed else expected
+    assert np.allclose(cov, clipped, rtol=1e-8, atol=1e-12 * abs(expected).max())
+    assert np.all(np.linalg.eigvalsh(cov) >= -1e-12 * abs(lam).max())
     assert df == 10 and res.n_firm_clusters == 60 and res.n_year_clusters == 11
+
+
+@pytest.mark.parametrize("model", ["darcy", "cf_plus_darcy"])
+@pytest.mark.parametrize("seed", [21, 40, 41, 42, 43])
+def test_coef_test_se_matches_hand_cgm(make_panel, model, seed):
+    panel = make_panel(150, gap_share=0.3, c=0.03, seed=seed)
+    fitted = fit_model(model, panel, all_rows(panel))
+    expected = _cgm_by_hand(fitted.X, fitted.residuals, panel.cik, panel.fy)
+    ny = sum(c.startswith("year_") for c in fitted.columns)
+    block = expected[ny:, ny:]                     # the slopes' block of the full sandwich
+    lam, vecs = np.linalg.eigh(block)
+    fixed = bool(lam.min() < -1e-10 * abs(lam).max())
+    if fixed:                                      # the eigenvalue fix, by hand
+        block = (vecs * np.clip(lam, 0, None)) @ vecs.T
+    j = list(fitted.columns).index("P_prev") - ny
+    se = np.sqrt(block[j, j])
+    test = coef_test(fitted, "c", one_sided="greater")
+    assert test["psd_fixed"] is fixed
+    assert test["se"] == pytest.approx(se, rel=1e-9)
+    assert test["t"] == pytest.approx(fitted.params["c"] / se, rel=1e-9)
+    assert test["p_value"] == pytest.approx(stats.t.sf(fitted.params["c"] / se, 10), rel=1e-9)
+    assert test["df"] == 10
 
 
 def test_coef_test_uses_slope_block_with_year_effects_absorbed(make_panel, monkeypatch):
