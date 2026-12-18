@@ -6,8 +6,8 @@
 //! ```text
 //! I_t = a_t + rho I_{t-1} + gamma S_{t-1} + g(k_t P_{t-1}; beta) - payout P_{t-1} + e_t
 //! k_t = c + c0 exp(-theta sigma_{t-1})
-//! P_t = p_ar P_{t-1} + p_scale sqrt(1 - p_ar^2) u
-//! S_t = s_ar S_{t-1} + s_scale sqrt(1 - s_ar^2) u
+//! P_t = p_ar P_{t-1} + p_scale sqrt(1 - p_ar^2) u_P
+//! S_t = s_ar S_{t-1} + s_scale sqrt(1 - s_ar^2) u_S,   u_S = sp_corr u_P + sqrt(1 - sp_corr^2) z
 //! e_t = e_ar e_{t-1} + e_scale sqrt(1 - e_ar^2) u
 //! R_t = P_t + R_LEVEL
 //! ```
@@ -23,6 +23,13 @@
 //!   scaled by `sqrt((t_df - 2) / t_df)`, or standard normal when `t_df` is infinite. The scales
 //!   are therefore the stationary standard deviations of `P`, `S` and `e`; `p_ar`, `s_ar` and
 //!   `e_ar` their lag-1 autocorrelations.
+//! - `sp_corr` (ruling R13) is the correlation of the same-year innovations of `S` and `P`: the
+//!   operating cash flow and operating income overlap of spec 5.4. `u_S` mixes `u_P` with an
+//!   independent shock `z` (a 2x2 Cholesky factor), so it keeps unit variance; with Student-t
+//!   shocks its marginal is a mix of two t draws, not itself a t. At `sp_corr = 0` `u_S = z`
+//!   exactly, the draws are unchanged and the panel is bit-identical to the generator before
+//!   R13. The stationary starts of `P` and `S` are drawn independently; the burn-in brings in
+//!   the stationary cross-correlation `sp_corr sqrt((1 - p_ar^2)(1 - s_ar^2)) / (1 - p_ar s_ar)`.
 //! - `sigma_{t-1}` is what the panel calls `sigma_prev` (`panel._sigma`): the sample standard
 //!   deviation (ddof 1) of the *observed* `R` over years `t-1, t-2, t-3`, when at least two of
 //!   them are observed. Otherwise (the first years, or after a gap) the fluid term uses the same
@@ -47,6 +54,8 @@ pub const BURN_IN: usize = 50;
 pub const R_LEVEL: f64 = 0.08;
 /// The exponent of the viscosity factor is clipped to +-700 (as in `companies.models`).
 const EXP_CAP: f64 = 700.0;
+/// The largest allowed `|sp_corr|` (ruling R13).
+pub const MAX_SP_CORR: f64 = 0.99;
 
 /// The generator's parameters (keys of the Python `params` dict).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,10 +75,12 @@ pub struct PanelParams {
     pub s_scale: f64,
     pub year_sd: f64,
     pub payout: f64,
+    pub sp_corr: f64,
 }
 
-/// Keys that may be left out: the world terms, off by default (the base world).
-pub const OPTIONAL_KEYS: [&str; 5] = ["c", "beta", "c0", "theta", "payout"];
+/// Keys that may be left out, 0 by default: the world terms (the base world) and the
+/// S-P innovation correlation.
+pub const OPTIONAL_KEYS: [&str; 6] = ["c", "beta", "c0", "theta", "payout", "sp_corr"];
 /// Keys that must be given.
 pub const REQUIRED_KEYS: [&str; 10] = [
     "rho", "gamma", "p_ar", "s_ar", "e_ar", "t_df", "e_scale", "p_scale", "s_scale", "year_sd",
@@ -97,6 +108,7 @@ impl PanelParams {
             s_scale: f64::NAN,
             year_sd: f64::NAN,
             payout: 0.0,
+            sp_corr: 0.0,
         };
         let mut seen: Vec<&str> = Vec::new();
         for (key, value) in pairs {
@@ -116,6 +128,7 @@ impl PanelParams {
                 "s_scale" => &mut p.s_scale,
                 "year_sd" => &mut p.year_sd,
                 "payout" => &mut p.payout,
+                "sp_corr" => &mut p.sp_corr,
                 _ => {
                     return Err(format!(
                         "unknown parameter {key:?}; expected {REQUIRED_KEYS:?}, optionally {OPTIONAL_KEYS:?}"
@@ -153,6 +166,7 @@ impl PanelParams {
             ("s_scale", self.s_scale),
             ("year_sd", self.year_sd),
             ("payout", self.payout),
+            ("sp_corr", self.sp_corr),
         ];
         for (name, v) in finite {
             if !v.is_finite() {
@@ -180,6 +194,12 @@ impl PanelParams {
             if v < 0.0 {
                 return Err(format!("{name} must be >= 0, got {v}"));
             }
+        }
+        if self.sp_corr.abs() > MAX_SP_CORR {
+            return Err(format!(
+                "sp_corr must lie in [-{MAX_SP_CORR}, {MAX_SP_CORR}], got {}",
+                self.sp_corr
+            ));
         }
         if self.t_df.is_nan() || self.t_df < 3.0 {
             return Err(format!(
@@ -312,8 +332,15 @@ fn simulate_company(
 
         e = p.e_ar * e + e_inn * unit_shock(&mut rng, df);
         inflow = level + p.rho * inflow + p.gamma * own + fluid + e;
-        pull = p.p_ar * pull + p_inn * unit_shock(&mut rng, df);
-        own = p.s_ar * own + s_inn * unit_shock(&mut rng, df);
+        let u_pull = unit_shock(&mut rng, df);
+        let z = unit_shock(&mut rng, df);
+        let u_own = if p.sp_corr == 0.0 {
+            z
+        } else {
+            p.sp_corr * u_pull + (1.0 - p.sp_corr * p.sp_corr).sqrt() * z
+        };
+        pull = p.p_ar * pull + p_inn * u_pull;
+        own = p.s_ar * own + s_inn * u_own;
         latent_r.push(pull + R_LEVEL);
 
         if let Some(t) = year.filter(|&t| mask[t]) {

@@ -1,6 +1,8 @@
 """The Rust synthetic company panels (Stage 19 plan Task 5, spec 5.1-5.3 and 6.1)."""
 from __future__ import annotations
 
+import hashlib
+
 import fluidnet
 import numpy as np
 import pytest
@@ -194,3 +196,48 @@ def test_year_level_is_shared_by_companies():
     assert np.std(means, ddof=1) == pytest.approx(0.05, rel=0.6)
     within = out["I"] - means
     assert np.std(within) == pytest.approx(0.01, rel=0.05)
+
+
+def innovations(x, ar):
+    """x_t - ar x_{t-1} over adjacent observed years (the scaled innovation of an AR(1))."""
+    return (x[:, 1:] - ar * x[:, :-1]).ravel()
+
+
+def test_sp_corr_correlates_same_year_innovations_of_s_and_p():
+    mask = sample_mask(3000, 20, seed=10)
+    params = QUIET | dict(p_ar=0.7, s_ar=0.5, t_df=5.0, sp_corr=0.8)
+    out = fluidnet.company_panel(mask, params, 11)
+    u_p, u_s = innovations(out["P"], 0.7), innovations(out["S"], 0.5)
+    ok = np.isfinite(u_p) & np.isfinite(u_s)
+    assert np.corrcoef(u_p[ok], u_s[ok])[0, 1] == pytest.approx(0.8, abs=0.05)
+    # the marginal scales are kept
+    assert np.nanstd(out["S"]) == pytest.approx(0.06, rel=0.05)
+    assert np.nanstd(out["P"]) == pytest.approx(0.08, rel=0.05)
+    # and the stationary levels carry sp_corr sqrt((1 - p^2)(1 - s^2)) / (1 - p s)
+    level = 0.8 * np.sqrt((1 - 0.7**2) * (1 - 0.5**2)) / (1 - 0.7 * 0.5)
+    both = mask.ravel()
+    assert np.corrcoef(out["P"].ravel()[both], out["S"].ravel()[both])[0, 1] == pytest.approx(
+        level, abs=0.05)
+    for bad in (0.995, -1.0, np.inf):
+        with pytest.raises(ValueError, match="sp_corr"):
+            fluidnet.company_panel(mask[:3], params | dict(sp_corr=bad), 0)
+
+
+# sha256 of I, S, P, R, sigma for (sample_mask(40, 12, seed=9), seed 19003) recorded from the
+# generator before ruling R13 added sp_corr (commit 1a41d2a)
+BEFORE_R13 = {
+    "drag": (dict(c=0.05, beta=2.0),
+             "3fbbb735817f519e37740fffa4044d119ec832543b48868d0a73a17635dddd8d"),
+    "viscosity_payout": (dict(c0=0.3, theta=20.0, payout=0.05),
+                         "fadf12e9d68f814fde9ba3117bbeda5ae08889d5012980fe1b6c1823709ea460"),
+}
+
+
+@pytest.mark.parametrize("world", sorted(BEFORE_R13))
+@pytest.mark.parametrize("explicit", [False, True])
+def test_zero_sp_corr_is_bit_identical_to_the_generator_before_r13(world, explicit):
+    extra, digest = BEFORE_R13[world]
+    params = WORLD | extra | (dict(sp_corr=0.0) if explicit else {})
+    out = fluidnet.company_panel(sample_mask(40, 12, seed=9), params, 19003)
+    blob = b"".join(np.ascontiguousarray(out[k]).tobytes() for k in ("I", "S", "P", "R", "sigma"))
+    assert hashlib.sha256(blob).hexdigest() == digest

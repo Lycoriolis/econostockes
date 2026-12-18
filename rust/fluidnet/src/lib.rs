@@ -330,7 +330,9 @@ mod python {
     /// for ``t_df = inf``), so the scales are stationary standard deviations and the ``*_ar``
     /// lag-1 autocorrelations. ``sigma_{t-1}`` is the panel's ``sigma_prev``: sd (ddof 1) of the
     /// observed ``R`` over ``t-1 .. t-3`` when two or more are observed (else of the latent
-    /// ``R``). Companies are simulated every year after a burn-in; the mask only hides years.
+    /// ``R``). ``sp_corr`` is the correlation of the same-year innovations of ``S`` and ``P``
+    /// (ruling R13; 0 leaves the draws unchanged). Companies are simulated every year after a
+    /// burn-in; the mask only hides years.
     ///
     /// Inputs:
     ///     mask (companies, years) bool: the company-years observed. Include the years used only
@@ -338,7 +340,8 @@ mod python {
     ///     params: dict of floats. Required: rho, gamma, p_ar, s_ar, e_ar (each in (-1, 1)),
     ///         t_df (>= 3, or inf), e_scale, p_scale, s_scale, year_sd (>= 0). Optional, 0 when
     ///         left out: c (Darcy, drag), beta (drag, >= 0), c0 and theta (viscosity; give c or
-    ///         c0, not both), payout (>= 0, the pecking-order world). Unknown keys are refused.
+    ///         c0, not both), payout (>= 0, the pecking-order world), sp_corr (in
+    ///         [-0.99, 0.99]). Unknown keys are refused.
     ///     seed: company ``i`` draws from the stream ``(seed, i + 1)``, the year levels from
     ///         ``(seed, 0)``.
     ///
