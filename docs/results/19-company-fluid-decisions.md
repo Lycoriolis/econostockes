@@ -24,11 +24,14 @@ Every task appends its rulings here.
   `NetCashProvidedByUsedIn{Investing,Operating,Financing}ActivitiesContinuingOperations`.
   They fill `cfi`/`cfo`/`cff` per fiscal year only when the total tag is missing
   (`continuing_fallback`), and are also kept on their own as `cfi_cont`/`cfo_cont`/`cff_cont`.
-- A 10-K carrying a period beats any 10-K/A for it, even a 10-K/A filed earlier (for example a
-  later 10-K's comparative column). Ties on the filing date go to the smaller accession number.
+- Among qualifying 10-K and 10-K/A facts for one (tag, period), the earliest filed wins; on
+  equal filing dates the 10-K, then the smaller accession number (ruling R6 below).
 - Fiscal-year collision: the period ending later wins; with equal ends (two starts), the
   first-reported one. Each collision is counted per row in `FactTable.collisions`.
 - Only forms `10-K` and `10-K/A` count (`10-KT` transition reports and others are dropped).
-- Known edge of the 10-K-first rule: a fit-year value that only a 10-K/A carried can be replaced
-  by a later 10-K's comparative, which may be filed in 2023 or after. This departs from "no
-  holdout-era filing changes fit data" (spec 4.2) in that narrow case; open for the owner.
+- Ruling R6 (controller, 2026-12-18): earliest filed wins between 10-K and 10-K/A; the 10-K is
+  preferred only on equal filing dates. Why: spec 4.2's intent, that later filings never
+  rewrite earlier years so no holdout-era filing changes fit data, wins over its
+  10-K-over-10-K/A preference, which would let a 2023+ 10-K comparative replace a fit-year
+  value first filed in a 10-K/A. Cost if wrong: a few early amendments counted where an
+  original 10-K came later.

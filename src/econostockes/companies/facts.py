@@ -7,8 +7,9 @@ Rules (spec 4.2, plan Task 2):
 - Stocks: a USD instant from a 10-K or 10-K/A whose date equals the end of a qualifying annual
   duration of the same company (from any flow tag in TAGS). A company with no qualifying
   duration ending on a date has no usable instants at that date.
-- As first reported: per (tag, period) the earliest-filed 10-K; a 10-K/A (earliest filed) only
-  when no 10-K carries that (tag, period). Ties on the filing date go to the smaller accession.
+- As first reported: per (tag, period) the earliest-filed 10-K or 10-K/A, so no later filing
+  ever rewrites an earlier year (ruling R6). On equal filing dates the 10-K is preferred, then
+  the smaller accession.
 - Fiscal year = calendar year of the period end; ends in January-May belong to the previous
   year. When two periods of one tag get the same label (a fiscal-year-end change), the period
   ending later is kept and the fact is marked as a collision.
@@ -94,8 +95,8 @@ def _usd_entries(company_json: dict, tag: str) -> list[dict]:
 def _first_reports(entries: list[dict], *, duration: bool) -> dict:
     """period key -> (rank, entry) for qualifying entries, keeping the first-reported one.
 
-    Key is (start, end) for durations and end for instants. Rank orders 10-K before 10-K/A,
-    then earliest filed, then smallest accession.
+    Key is (start, end) for durations and end for instants. Rank orders earliest filed first,
+    then 10-K before 10-K/A, then smallest accession (ruling R6).
     """
     best: dict = {}
     for e in entries:
@@ -115,7 +116,7 @@ def _first_reports(entries: list[dict], *, duration: bool) -> dict:
             if "start" in e:
                 continue
             key = end
-        rank = (form != "10-K", dt.date.fromisoformat(e["filed"]), str(e.get("accn", "")))
+        rank = (dt.date.fromisoformat(e["filed"]), form != "10-K", str(e.get("accn", "")))
         if key not in best or rank < best[key][0]:
             best[key] = (rank, e)
     return best
@@ -133,7 +134,7 @@ def _by_fiscal_year(best: dict, tag: str, *, duration: bool, allowed_ends=None
     out = {}
     for fy, cands in groups.items():
         end, rank, e = min(cands, key=lambda c: (-c[0].toordinal(), c[1]))
-        out[fy] = Fact(value=float(e["val"]), tag=tag, end=end, filed=rank[1], form=e["form"],
+        out[fy] = Fact(value=float(e["val"]), tag=tag, end=end, filed=rank[0], form=e["form"],
                        continuing_fallback=False, collision=len(cands) > 1)
     return out
 

@@ -89,9 +89,6 @@ def test_10ka_used_only_when_no_10k():
     assert f["revenue"][2017].form == "10-K/A"
     assert f["revenue"][2017].value == 500.0                 # the earliest 10-K/A
     assert f["revenues_for_oi"][2017].value == 500.0
-    # a 10-K carrying the period beats an earlier-filed 10-K/A (a later comparative)
-    assert f["costs_and_expenses"][2017].form == "10-K"
-    assert f["costs_and_expenses"][2017].value == 440.0
 
 
 def test_non_usd_units_are_ignored():
@@ -99,6 +96,22 @@ def test_non_usd_units_are_ignored():
     assert 2017 not in f["revenue"]
     assert 2017 not in f["assets"]
     assert f["op_income"][2017].value == 30.0
+
+
+def test_earlier_10ka_beats_later_10k_comparative():
+    # ruling R6: a 2024 10-K comparative never rewrites the FY2017 value first filed in 2019
+    f = annual_facts(company(CostsAndExpenses=[
+        dur("2017-01-01", "2017-12-31", 440, "2024-02-28", form="10-K"),
+        dur("2017-01-01", "2017-12-31", 450, "2019-05-01", form="10-K/A")]))
+    fact = f["costs_and_expenses"][2017]
+    assert (fact.value, fact.form, fact.filed) == (450.0, "10-K/A", date(2019, 5, 1))
+
+
+def test_same_day_10k_beats_10ka():
+    f = annual_facts(company(CostsAndExpenses=[
+        dur("2017-01-01", "2017-12-31", 450, "2018-03-01", form="10-K/A"),
+        dur("2017-01-01", "2017-12-31", 440, "2018-03-01", form="10-K")]))
+    assert (f["costs_and_expenses"][2017].value, f["costs_and_expenses"][2017].form) == (440.0, "10-K")
 
 
 # ---- further rules -------------------------------------------------------------------------
