@@ -62,3 +62,40 @@ Every task appends its rulings here.
   tag starts inconsistently (a day apart between tags of one filing), and keying on
   (start, end) silently dropped those tags for the year and counted false collisions. Cost if
   wrong: two genuinely different durations with one end date (not seen) would be merged.
+- Panel choices *(Claude's call, open to the owner; nothing has been fitted)*:
+  - Sample: a company-year (target year 2012-2025) leaves the sample for the first of these
+    reasons, counted by reason and year: CIK absent from `submissions.zip`; empty or non-numeric
+    SIC; SIC 6000-6999; SIC 4900-4949; no `Assets` at the end of t-1 (no row for t-1); K_t-1
+    below 10 million USD. SIC is the current one, applied to every year (spec 4.1).
+  - Winsorising: each yearly series I, S, J, R, dK, leverage, cash, sales growth, log K and
+    sigma is clipped at the 1st/99th percentile (numpy linear interpolation) of its values on
+    fit rows (fit companies, in the sample, target years 2012-2022), and the lags take the
+    clipped values. P comes from the clipped R and is not clipped again; sigma is computed from
+    the clipped R, then clipped with its own cut points. The identity residual is a diagnostic
+    and is not clipped.
+  - Yearly median of R: over in-sample fit-company rows of that year, from 2011 (P_prev of the
+    first target year 2012 needs the 2011 median) to the last year loaded. With the lock on that
+    is 2011-2022; the medians of 2023+ exist only after unlocking and use fit companies only.
+  - sigma_t-1: sample standard deviation (ddof 1) of R over t-1, t-2, t-3, when at least two of
+    them exist.
+  - Leverage: a debt pair counts only when both of its tags are reported (spec: a missing value
+    is never imputed); otherwise the fallback pair, otherwise missing. `data_counts.json`
+    reports how many rows had only one tag of a pair, so the cost of this reading is visible
+    before freezing.
+  - Cash identity: a missing FX line counts as zero (no exchange-rate effect reported); a
+    missing cash-flow total or dCash leaves the row unchecked. A row fails when
+    |residual| > 0.1% of K_t-1. Checked, failed and unchecked rows are counted by year and
+    2-digit SIC; `identity_ok` is True only for checked rows within tolerance.
+  - `continuing_fallback` flags a row when any cash flow it uses (cfi, cfo, cff in t; cfi, cfo
+    in t-1 for the lags) came from a continuing-operations tag.
+  - Common sample (spec 4.6): the target I and every predictor of 5.2-5.4 (I, S, P, sigma,
+    log K, leverage, cash, sales growth, all at t-1) exist.
+  - Holdout lock: without `allow_holdout=True` the facts of held-out companies and of fiscal
+    years >= 2023 are removed before anything is computed; asking for them through the loader's
+    `years` or `ciks` arguments raises `RuntimeError("holdout")`. `fit_statistics` returns the
+    cut points and the medians through 2022, identical locked or unlocked (tested).
+  - `data_counts.json` (spec 7.1): counts, cut points, and for each variable alone its
+    quantiles, mean, sd and within-company lag-1 autocorrelation (pooled Pearson correlation of
+    consecutive-year pairs of panel rows of one company), on all panel rows and on the common
+    rows. Nothing relates two variables; a test asserts that no key path pairs P or R with a
+    flow (I, J, S, dK).
