@@ -146,7 +146,7 @@ That table's "treasury ÷ B" column is left out here, because the two sides divi
 budgets (below).
 
 **A Markov-switching budget was considered and rejected**
-(`reports/Government budget rule for the ABM.md`). The published regime-switching fiscal rules
+(`docs/reports/Government budget rule for the ABM.md`). The published regime-switching fiscal rules
 switch the tax response to government debt, which this model does not have; their regimes are
 exogenous labels, not causes; and no macro ABM found uses one. The hoarding had a deterministic
 cause, a missing feedback from the stock, so the fix is a feedback rule.

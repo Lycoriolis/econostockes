@@ -28,7 +28,7 @@ state-owned (a randomly chosen manager who also works, a fixed state wage 10% ab
 capitalist wage, revenue to the firm's account, 80% of each month's surplus to the treasury,
 which pays it out as welfare). The system decides the type of each new firm through
 `firm_type_weights`. The parameters and their evidence are in
-`reports/Economic system parameters for ABM.md` (the "proposed parameter set" and the scorecard
+`docs/reports/Economic system parameters for ABM.md` (the "proposed parameter set" and the scorecard
 section); the values used are the design's core set:
 
 | | Capitalism | Co-op | State | Mixed |

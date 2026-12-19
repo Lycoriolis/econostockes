@@ -169,7 +169,7 @@ The final review found that the trailing-mean budget lets the treasury hoard mon
 mean of a growing intake runs about 5.5 months behind, so a surplus builds every month and
 nothing spends it. In one run the treasury held 36% of all money for 300 months. Purchases
 refunded at towns with no goods also stayed in the treasury for good.
-(`reports/Government budget rule for the ABM.md`.)
+(`docs/reports/Government budget rule for the ABM.md`.)
 
 - **Budget:** B_t = the mean monthly tax intake over the last 12 months + max(treasury −
   reserve, 0) × `budget_release`, default 1/36 a month. The balance is spent down over about

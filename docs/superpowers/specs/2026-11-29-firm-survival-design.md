@@ -2,7 +2,7 @@
 
 Date: 2026-11-29. Status: draft for approval. Parent documents: the capital design
 (`2026-11-25-capital-design.md`) and its results `docs/results/10-capital-a.md`. Evidence:
-`reports/Firm survival for the ABM.md` (four strands in `research_notes/Firm survival for the ABM/`).
+`docs/reports/Firm survival for the ABM.md` (four strands in `docs/research_notes/Firm survival for the ABM/`).
 Its rule forms and values are binding for every default and range; this document names the
 mechanisms and choices. Capital plan B (investment loans, credit-financed entry) comes after this.
 

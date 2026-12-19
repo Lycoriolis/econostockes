@@ -1,8 +1,8 @@
 # Stage 3 design: bank credit, money creation and inflation
 
 Date: 2026-11-20. Status: draft for approval. Parent documents: `docs/foundation.md` (sections 7
-and 8), `docs/roadmap.md` (stage 3). Evidence: `reports/Bank credit and inflation in ABM.md`, from
-five research strands in `research_notes/Bank credit and inflation in ABM/`.
+and 8), `docs/roadmap.md` (stage 3). Evidence: `docs/reports/Bank credit and inflation in ABM.md`, from
+five research strands in `docs/research_notes/Bank credit and inflation in ABM/`.
 
 Tags: **[decided]** you said it. **[proposal]** my call, made from the evidence as you asked.
 Evidence tags as in the report: **E** taken from evidence, **D** derived from evidence by a stated

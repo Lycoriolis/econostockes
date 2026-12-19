@@ -14,7 +14,7 @@ Layer 1 (labour market): `posted_wage` (task 3), `wage_search` with `search_samp
 the Taylor rule's u* (`u_star_rule` "fixed", "adaptive" or "vu", over `u_star_months`; task 7).
 Layer 2 (firm books, tasks 8-10): `firm_books` with `equity_months` and `buffer_days`, and
 `guarantee` (the owner liable at closure). Defaults are spec section 5 and the tables of
-"Firm survival for the ABM" (reports/).
+"Firm survival for the ABM" (docs/reports/).
 """
 
 import math

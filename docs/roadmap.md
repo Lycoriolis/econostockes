@@ -216,7 +216,7 @@ the potential follows how shoppers pick markets (stage 4), and there are no regi
 - Proceed to stages 3, 6 and 7 with the model as it is.
 
 **Stage 6a.** One tunable `SystemConfig` (16 parameters, from the research report
-`reports/Economic system parameters for ABM.md`) under which firms are capitalist, cooperative or
+`docs/reports/Economic system parameters for ABM.md`) under which firms are capitalist, cooperative or
 state-owned, with presets for capitalism, cooperatives, state ownership and a mixed economy, plus
 returns to scale, a hiring brake on monopoly, and firm-level measures. Capitalism is unchanged.
 

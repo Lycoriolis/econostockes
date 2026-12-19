@@ -3,8 +3,8 @@
 Date: 2026-11-24. Status: draft for approval. Parent documents:
 `docs/superpowers/specs/2026-11-20-money-and-inflation-design.md`,
 `docs/superpowers/specs/2026-11-21-causal-credit-design.md` and the results
-`docs/results/08-credit-causes.md`. Evidence: `reports/Several banks for the ABM.md` (from five
-research strands in `research_notes/Several banks for the ABM/`). Its parameter tables are the
+`docs/results/08-credit-causes.md`. Evidence: `docs/reports/Several banks for the ABM.md` (from five
+research strands in `docs/research_notes/Several banks for the ABM/`). Its parameter tables are the
 binding source for every default and range below; this document names each mechanism and the
 choices around it.
 

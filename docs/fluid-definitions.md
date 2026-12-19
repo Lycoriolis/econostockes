@@ -1,7 +1,7 @@
 # Fluid definitions for US sectors, adapted to the evidence
 
 Date: 2026-12-13. Status: **my proposal**, adapted from the research
-(`reports/Fluid economy mapping data and alarms.md`) and two rounds of checks on US data
+(`docs/reports/Fluid economy mapping data and alarms.md`) and two rounds of checks on US data
 (`experiments/realdata/ns_checks.py`, `experiments/realdata/ns_definitions.py`). Not yet
 confirmed by the owner, whose hypothesis is a fluid model of capital with Navier–Stokes-like
 parameters projected onto finance, judged against real data, able to find anomalies.

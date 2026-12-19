@@ -6,7 +6,7 @@ one it was before: nothing new is drawn or run. `record_firms` only adds `record
 to each month's record and never changes the dynamics. Invalid values raise ValueError naming the
 field, NaN included.
 
-Defaults are the tables of "Capital and credit demand for the ABM" (reports/): `capital_bonus`
+Defaults are the tables of "Capital and credit demand for the ABM" (docs/reports/): `capital_bonus`
 0.5, `capital_per_worker` 25, `depreciation` 0.0094 a month, `book_life` 106 months,
 `investment_band` 0.2, `investment_window` 12, `max_capital_growth` 0.5, `cash_buffer_months` 3,
 `fire_sale_haircut` 0.5, `firing_window` 12, `dormancy_max` 6, `exit_patience` 6,

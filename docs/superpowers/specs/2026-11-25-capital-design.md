@@ -3,8 +3,8 @@
 Date: 2026-11-25. Status: draft for approval. Parent documents: the stage 3 designs
 (`2026-11-20-money-and-inflation-design.md`, `2026-11-21-causal-credit-design.md`,
 `2026-11-24-several-banks-design.md`) and results `docs/results/08-credit-causes.md`,
-`docs/results/09-several-banks-a.md`. Evidence: `reports/Capital and credit demand for the ABM.md`
-(four research strands in `research_notes/Capital and credit demand for the ABM/`). Its parameter
+`docs/results/09-several-banks-a.md`. Evidence: `docs/reports/Capital and credit demand for the ABM.md`
+(four research strands in `docs/research_notes/Capital and credit demand for the ABM/`). Its parameter
 tables are binding for every default and range; this document names the mechanisms and choices.
 
 Tags: **[decided]** you said it. **[proposal]** my call from the report, as you approved the package

@@ -1,8 +1,8 @@
 # Stage 6 design: economic systems and monopoly
 
 Date: 2026-11-18. Status: draft for approval. Parent documents: `docs/foundation.md` (thesis Q1),
-`docs/roadmap.md` (stage 6). Evidence: `reports/Economic system parameters for ABM.md`, from four
-research strands in `research_notes/Economic system parameters for ABM/`.
+`docs/roadmap.md` (stage 6). Evidence: `docs/reports/Economic system parameters for ABM.md`, from four
+research strands in `docs/research_notes/Economic system parameters for ABM/`.
 
 Tags: **[decided]** you said it. **[proposal]** my call. Evidence tags as in the report: **E**
 taken from evidence, **D** derived from evidence by a stated calculation, **M** modelling choice.

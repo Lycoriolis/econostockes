@@ -12,7 +12,7 @@
 
 **Tech Stack:** Python 3.14, uv, NumPy, SciPy, Matplotlib, pytest; no new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-11-24-several-banks-design.md` (binding, 4b included); defaults and ranges from the tables of `reports/Several banks for the ABM.md` (binding); notes in `.superpowers/sdd/several-banks/builder-check-notes.md`.
+**Spec:** `docs/superpowers/specs/2026-11-24-several-banks-design.md` (binding, 4b included); defaults and ranges from the tables of `docs/reports/Several banks for the ABM.md` (binding); notes in `.superpowers/sdd/several-banks/builder-check-notes.md`.
 
 ## Global Constraints
 

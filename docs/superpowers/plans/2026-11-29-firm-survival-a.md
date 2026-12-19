@@ -13,7 +13,7 @@
 
 **Tech Stack:** Python 3.14, uv, NumPy, SciPy, Matplotlib, pytest; no new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-firm-survival-design.md` (binding, §5b included); values and ranges from `reports/Firm survival for the ABM.md` (binding).
+**Spec:** `docs/superpowers/specs/2026-11-29-firm-survival-design.md` (binding, §5b included); values and ranges from `docs/reports/Firm survival for the ABM.md` (binding).
 
 ## Global Constraints
 

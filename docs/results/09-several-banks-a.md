@@ -59,7 +59,7 @@ rather than from behaviour. Shares and rates are in percent (the field × 100); 
 **The question.** The several-banks design
 (`docs/superpowers/specs/2026-11-24-several-banks-design.md`) splits the single bank of the
 causal-credit stage into several banks, built in layers, each behind its own switch. This document
-measures layers 0 to 2 against the check table of `reports/Several banks for the ABM.md` (the JSON's
+measures layers 0 to 2 against the check table of `docs/reports/Several banks for the ABM.md` (the JSON's
 `targets`):
 
 - **Layer 0, bank-labelled books.** Every deposit has a bank, the books are per bank, the

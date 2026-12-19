@@ -121,7 +121,7 @@ they are cited as "tested in scratch, not in this JSON", without their numbers.
 (`docs/superpowers/specs/2026-11-29-firm-survival-design.md`) builds survival from causes, in five
 layers, each behind switches that default off. Plan A is layers 1 and 2; this document measures
 them, as amended (spec "Amendment 1"), against the check table of spec section 7 (the JSON's
-`targets`, values and sources from `reports/Firm survival for the ABM.md`):
+`targets`, values and sources from `docs/reports/Firm survival for the ABM.md`):
 
 - **Layer 1, the labour market.** A capitalist firm pays a posted wage, with no draw (arrears when
   it is short). At step 6c it posts vacancies up to n\* = min(n_MR, n_cash). n_MR is the largest

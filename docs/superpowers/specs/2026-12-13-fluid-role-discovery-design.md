@@ -2,7 +2,7 @@
 
 Date: 2026-12-13. Status: revised after 3-seat council review (2026-12-13); ready for owner sign-off.
 
-Sources: `reports/Equation discovery for fluid economics.md` (architecture, section "A five-stage pipeline"), `docs/fluid-definitions.md` (adapted definitions and initial tests), `experiments/realdata/ns_checks.py` and `ns_definitions.py` (US data checks so far).
+Sources: `docs/reports/Equation discovery for fluid economics.md` (architecture, section "A five-stage pipeline"), `docs/fluid-definitions.md` (adapted definitions and initial tests), `experiments/realdata/ns_checks.py` and `ns_definitions.py` (US data checks so far).
 
 Marking: **[owner]** is what the owner said or chose. **[proposal]** is my call (including consensus council fixes), open to correction.
 

@@ -145,7 +145,7 @@ unchanged.
 **The question.** The capital design (`docs/superpowers/specs/2026-11-25-capital-design.md`)
 adds productive capital, a causal exit rule and, later, investment loans, each behind its own
 switch. This document measures design steps 0 to 2 against the check table of
-`reports/Capital and credit demand for the ABM.md` (the JSON's `targets`):
+`docs/reports/Capital and credit demand for the ABM.md` (the JSON's `targets`):
 
 - **Step 0, measurement only.** Firm spells, survival, hazards by age and net worth, size by
   age, investment and capital measures; the dynamics are today's.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.14, uv, NumPy, SciPy, Matplotlib, pytest. No new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-11-18-economic-systems-design.md`. Evidence for every value: `reports/Economic system parameters for ABM.md`. The experiments (spec section 5) are plan 6b, written after this one has run.
+**Spec:** `docs/superpowers/specs/2026-11-18-economic-systems-design.md`. Evidence for every value: `docs/reports/Economic system parameters for ABM.md`. The experiments (spec section 5) are plan 6b, written after this one has run.
 
 ## Global Constraints
 
