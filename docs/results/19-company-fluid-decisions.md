@@ -158,3 +158,33 @@ Every task appends its rulings here.
   - `frozen_rules.json` is written once: the CLI refuses to replace it, and `--quick` or
     `--stand-in` runs must write elsewhere. It records the sha256 of facts.npz,
     submissions.zip and data_counts.json.
+- Task 6 review fixes (2026-12-19, commit `e60404a`):
+  - Replaced pooled `all_cv_fits_converged_share` with per-term `{term}_converged_worlds`,
+    `{term}_all_cv_fits_converged_share`, `{term}_keep_rate_converged`, and
+    `{term}_keep_mc_se_converged` in `false_keep_block`, plus `converged_worlds` and
+    `estimates_converged` in `recovery_block`.
+  - Wrapped each synthetic world loop across all four calibration blocks in `try/except`,
+    recording `completed_worlds`, `failed_worlds`, and up to 5 `failed_examples` instead of
+    aborting.
+  - Added explicit `size_test1_count`, `size_test1`, `size_test1_mc_se`, `max_size_test1`, and
+    `max_size_test1_at_sp_corr` on `false_keep_block`.
+- SEC download & full calibration (2026-12-19, commits `90ef7e1`, `2c6afc3`):
+  - Owner provided a contact address for gitignored `data/raw/sec/USER_AGENT` after SEC
+    rejected `users.noreply.github.com` with HTTP 403.
+  - `frozen_rules.json` (`checksum sha256:8fe0501c…`): `2,336` common fit rows, `602` companies,
+    `c_min = 0.053479`, `power_at_c_min = 0.720 < 0.80` (`testable = False`), `0` failed worlds,
+    `max_size_test1 = 0.055`, `viscosity` CV convergence `183–185/200`, `e_ar = -0.3` and
+    `t_df = 3.0` on lower grid edges.
+
+### Tasks 7–8 (real fit, single-shot holdout, write-up, 2026-12-19)
+- Task 7 code (`c0d65db`) and real fit `results/companies/fit.json` (`cca5c64`): `2,336` fit
+  rows (`last_fy = 2022`), `last_kept = base`, Test 1 fails (`c = 0.03833`, `p = 0.2735`),
+  Test 2 passes (`p_greater = 0.000999`), `corr(P, S) = 0.8418`, `VIF(P) = 3.62`.
+- Task 8 code (`c2889c7`) tested on synthetic panels (`155` fast tests passing), then real
+  single-shot holdout executed **once** on owner confirmation (`62d8644`, `22.5 s`,
+  `holdout_attempts.jsonl` has 2 lines: `attempt` before load, `complete` after write).
+  Primary verdict: `not testable`; `verdict_if_testable`: `fails test 1, 3, 4` (`best A = drag`,
+  `best B = base`, `best C = cf`).
+- Note on `test4`: in zero-refit holdout scoring, `cf_plus_darcy_c_test.estimate > 0` checks the
+  fitted `cf_plus_darcy` slope from `fit.json` alongside clustered DM on Sets A and B (both
+  failed DM regardless: `p = 0.8445` and `0.9929`).
