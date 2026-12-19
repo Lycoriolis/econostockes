@@ -12,7 +12,7 @@ import pathlib
 
 import numpy as np
 
-from econostockes.companies import design, models
+from econostockes.companies import models
 from econostockes.companies.calibrate import fit_rows, load_frozen
 from econostockes.companies.design import FIT_YEARS
 from econostockes.companies.inference import block_permutation, coef_test, cv_keep
