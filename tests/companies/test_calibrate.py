@@ -246,19 +246,44 @@ def test_quick_calibration_writes_schema_valid_file(quick_run):
     assert set(cal["power_test1"]["by_sp_corr"]) == keys
     assert set(cal["false_keep"]["by_sp_corr"]) == keys
     for v in cal["power_test1"]["by_sp_corr"].values():
-        assert v["worlds"] == 5 and 0 <= v["power"] <= 1
+        assert v["worlds"] == 5 and v["completed_worlds"] == 5
+        assert v["failed_worlds"] == 0 and v["failed_examples"] == []
+        assert 0 <= v["power"] <= 1
         assert "mean_bias_c_hat" in v
     lowest = min(v["power"] for v in cal["power_test1"]["by_sp_corr"].values())
     assert cal["power_test1"]["lowest"] == lowest
     assert cfg["verdict_rules"]["power_at_c_min"] == lowest
     assert cfg["verdict_rules"]["testable"] == (lowest >= 0.8)
-    for v in cal["false_keep"]["by_sp_corr"].values():
-        assert v["worlds"] == 5
+    fk = cal["false_keep"]
+    assert "max_size_test1" in fk and "max_size_test1_at_sp_corr" in fk
+    assert fk["max_size_test1"] == max(v["size_test1"] for v in fk["by_sp_corr"].values())
+    for v in fk["by_sp_corr"].values():
+        assert v["worlds"] == 5 and v["completed_worlds"] == 5
+        assert v["failed_worlds"] == 0 and v["failed_examples"] == []
+        assert "all_cv_fits_converged_share" not in v
+        assert 0 <= v["size_test1"] <= 1 and 0 <= v["size_test1_count"] <= 5
+        assert v["size_test1_mc_se"] >= 0
         for term in ("darcy", "drag", "viscosity"):
             assert 0 <= v[f"{term}_keep_rate"] <= 1
+            assert 0 <= v[f"{term}_all_cv_fits_converged_share"] <= 1
+            assert 0 <= v[f"{term}_converged_worlds"] <= 5
+            if v[f"{term}_converged_worlds"] > 0:
+                assert 0 <= v[f"{term}_keep_rate_converged"] <= 1
+                assert v[f"{term}_keep_mc_se_converged"] >= 0
+            else:
+                assert v[f"{term}_keep_rate_converged"] is None
+                assert v[f"{term}_keep_mc_se_converged"] is None
     for term in ("drag", "viscosity"):
         rec = cal["recovery"][term]
         assert set(rec["by_sp_corr"]) == keys and rec["planted"]
+        for v in rec["by_sp_corr"].values():
+            assert v["worlds"] == 5 and v["completed_worlds"] == 5
+            assert v["failed_worlds"] == 0 and v["failed_examples"] == []
+            assert 0 <= v["converged_worlds"] <= 5
+            assert "estimates_converged" in v
+    for v in cal["payout"]["by_sp_corr"].values():
+        assert v["worlds"] == 5 and v["completed_worlds"] == 5
+        assert v["failed_worlds"] == 0 and v["failed_examples"] == []
     assert set(cal["payout"]["by_sp_corr"]) == keys
     gen = cfg["generator"]
     ii = gen["indirect_inference"]
@@ -293,3 +318,115 @@ def test_cli_refuses_to_replace_frozen_rules_or_run_without_inputs(tmp_path, mon
     with pytest.raises(SystemExit):
         cli.main([])
     assert frozen.read_text() == "{}"
+
+
+# --- task 6 review fixes -----------------------------------------------------------------------
+
+def _small_layout_and_settings():
+    panel = calibrate.stand_in_panel(n_companies=40, seed=13)
+    rows = calibrate.fit_rows(panel)
+    layout = calibrate.Layout.from_panel(panel, rows)
+    settings = calibrate.world_params(calibrate.STAND_IN_WORLD, rho=0.4, e_ar=0.2)
+    return layout, settings
+
+
+def test_false_keep_reports_per_term_convergence_and_converged_only_rates(monkeypatch):
+    layout, settings = _small_layout_and_settings()
+    visc_calls = {"n": 0}
+
+    def fake_cv_keep(panel, rows, last, term):
+        if term == "viscosity":
+            idx = visc_calls["n"] % 5
+            visc_calls["n"] += 1
+            conv = idx in (3, 4)
+            return {"keep": not conv, "mean_gain": 0.01, "se_gain": 0.005, "all_converged": conv}
+        return {"keep": False, "mean_gain": 0.0, "se_gain": 0.01, "all_converged": True}
+
+    monkeypatch.setattr(calibrate, "cv_keep", fake_cv_keep)
+    res = calibrate.false_keep_block(layout, settings, worlds=5, progress=lambda _: None)
+    assert "max_size_test1" in res and "max_size_test1_at_sp_corr" in res
+    for v in res["by_sp_corr"].values():
+        assert "all_cv_fits_converged_share" not in v
+        assert v["darcy_all_cv_fits_converged_share"] == pytest.approx(1.0)
+        assert v["drag_all_cv_fits_converged_share"] == pytest.approx(1.0)
+        assert v["viscosity_all_cv_fits_converged_share"] == pytest.approx(0.4)
+        assert v["viscosity_converged_worlds"] == 2
+        assert v["viscosity_keep_rate"] == pytest.approx(0.6)
+        assert v["viscosity_keep_rate_converged"] == pytest.approx(0.0)
+
+
+def test_recovery_reports_converged_only_estimates(monkeypatch):
+    layout, settings = _small_layout_and_settings()
+    planted = calibrate.planted_terms(layout, settings, cmin=0.2)
+    real_fit = models.fit_model
+    counts = {("drag", sp): 0 for sp in calibrate.SP_CORRS} | {
+        ("viscosity", sp): 0 for sp in calibrate.SP_CORRS}
+    seen = {}
+
+    def fake_fit(name, panel, rows, **kw):
+        fitted = real_fit(name, panel, rows, **kw)
+        if name in ("drag", "viscosity"):
+            k = (name, seen["sp"])
+            idx = counts[k]
+            counts[k] += 1
+            if idx == 0:
+                bad_nl = {pk: 1e6 for pk in fitted.nonlinear}
+                return dataclasses.replace(fitted, nonlinear=bad_nl, converged=False)
+            return dataclasses.replace(fitted, converged=True)
+        return fitted
+
+    monkeypatch.setattr(models, "fit_model", fake_fit)
+    monkeypatch.setattr(calibrate, "SP_CORRS", (0.0,))
+    seen["sp"] = 0.0
+    res = calibrate.recovery_block(layout, settings, planted, worlds=4, progress=lambda _: None)
+    for term in ("drag", "viscosity"):
+        v = res[term]["by_sp_corr"]["0"]
+        assert v["worlds"] == 4 and v["completed_worlds"] == 4 and v["failed_worlds"] == 0
+        assert v["converged_worlds"] == 3
+        assert v["converged_share"] == pytest.approx(0.75)
+        for pk in planted[term]:
+            assert v["estimates"][pk]["mean"] > 1e5
+            assert v["estimates_converged"][pk]["n"] == 3
+            assert abs(v["estimates_converged"][pk]["mean"]) < 1e4
+
+
+def test_failed_world_is_recorded_without_aborting(tmp_path, monkeypatch):
+    layout, settings = _small_layout_and_settings()
+    cmin = 0.2
+    planted = calibrate.planted_terms(layout, settings, cmin=cmin)
+    monkeypatch.setattr(calibrate, "SP_CORRS", (0.0,))
+    real_syn = calibrate.synthetic
+    call_n = {"n": 0}
+
+    def flaky_syn(lay, params, seed):
+        call_n["n"] += 1
+        if call_n["n"] == 2:
+            raise RuntimeError("boom")
+        return real_syn(lay, params, seed)
+
+    monkeypatch.setattr(calibrate, "synthetic", flaky_syn)
+    out = {}
+    for name, fn in (
+        ("power", lambda: calibrate.power_block(layout, settings, cmin, 3, lambda _: None)),
+        ("false_keep", lambda: calibrate.false_keep_block(layout, settings, 3, lambda _: None)),
+        ("recovery", lambda: calibrate.recovery_block(layout, settings, planted, 3, lambda _: None)),
+        ("payout", lambda: calibrate.payout_block(layout, settings, planted, cmin, 3,
+                                                  lambda _: None)),
+    ):
+        call_n["n"] = 0
+        res = fn()
+        out[name] = res
+        if name == "recovery":
+            # drag hits call 2 (fails once); viscosity gets 3 clean calls
+            v_drag = res["drag"]["by_sp_corr"]["0"]
+            assert v_drag["failed_worlds"] == 1 and v_drag["completed_worlds"] == 2
+            assert len(v_drag["failed_examples"]) == 1
+            assert "boom" in v_drag["failed_examples"][0]["error"]
+            v_visc = res["viscosity"]["by_sp_corr"]["0"]
+            assert v_visc["failed_worlds"] == 0 and v_visc["completed_worlds"] == 3
+        else:
+            v = res["by_sp_corr"]["0"]
+            assert v["failed_worlds"] == 1 and v["completed_worlds"] == 2
+            assert len(v["failed_examples"]) == 1
+            assert "boom" in v["failed_examples"][0]["error"]
+    calibrate.write_frozen(tmp_path / "frozen.json", out)

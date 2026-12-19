@@ -424,14 +424,23 @@ def check_match(real: dict, layout: Layout, settings: dict, reps: int) -> dict:
 
 # --- calibration worlds ------------------------------------------------------------------------
 
-def _rate(flags) -> dict:
+def _rate(flags, *, empty_reason: str = "no completed worlds") -> dict:
     x = np.asarray(flags, dtype=bool)
+    if x.size == 0:
+        return {"count": 0, "rate": None, "rate_reason": empty_reason,
+                "mc_se": None, "mc_se_reason": empty_reason}
     p = float(x.mean())
     return {"count": int(x.sum()), "rate": p, "mc_se": float(np.sqrt(p * (1 - p) / x.size))}
 
 
-def _summary(values) -> dict:
+def _summary(values, *, empty_reason: str = "no completed worlds") -> dict:
     v = np.asarray(values, dtype=float)
+    if v.size == 0:
+        return {"n": 0, "mean": None, "mean_reason": empty_reason,
+                "median": None, "median_reason": empty_reason,
+                "q05": None, "q05_reason": empty_reason,
+                "q95": None, "q95_reason": empty_reason,
+                "sd": None, "sd_reason": empty_reason}
     out = {"n": int(v.size), "mean": float(v.mean()), "median": float(np.median(v)),
            "q05": float(np.quantile(v, 0.05)), "q95": float(np.quantile(v, 0.95))}
     if v.size > 1:
@@ -439,6 +448,15 @@ def _summary(values) -> dict:
     else:
         out.update(sd=None, sd_reason="one value")
     return out
+
+
+def _failure_fields(worlds: int, completed: int, failed: list[dict]) -> dict:
+    return {"worlds": worlds, "completed_worlds": completed,
+            "failed_worlds": len(failed), "failed_examples": failed[:5]}
+
+
+def _fmt_opt(val: float | None) -> str:
+    return "none" if val is None else f"{val:.3f}"
 
 
 def _sp_key(sp: float) -> str:
@@ -470,24 +488,45 @@ def power_block(layout, settings, cmin, worlds, progress) -> dict:
     out = {}
     for j, sp in enumerate(SP_CORRS):
         params = world_params(settings, c=cmin, sp_corr=sp)
-        est, rej, cover = [], [], []
+        est, rej, cover, failed = [], [], [], []
         for w in range(worlds):
-            t = _darcy_test(synthetic(layout, params, _seed("power", j, w)), "greater")
+            try:
+                t = _darcy_test(synthetic(layout, params, _seed("power", j, w)), "greater")
+            except Exception as exc:
+                failed.append({"world": int(w), "error": f"{type(exc).__name__}: {exc}"})
+                continue
             est.append(t["estimate"])
             rej.append(t["p_value"] < ALPHA)
             cover.append(t["ci95"][0] <= cmin <= t["ci95"][1])
         r = _rate(rej)
-        mean = float(np.mean(est))
-        out[_sp_key(sp)] = {"worlds": worlds, "sp_corr": sp, "c": cmin, "rejections": r["count"],
-                            "power": r["rate"], "mc_se": r["mc_se"], "c_hat": _summary(est),
-                            "mean_bias_c_hat": mean - cmin,
-                            "relative_bias_c_hat": (mean - cmin) / cmin,
-                            "ci95_coverage": _rate(cover)["rate"]}
-        progress(f"power sp_corr={sp:g}: {r['rate']:.3f}")
-    lowest_key = min(out, key=lambda k: out[k]["power"])
+        rec = {**_failure_fields(worlds, len(est), failed),
+               "sp_corr": sp, "c": cmin, "rejections": r["count"],
+               "power": r["rate"], "mc_se": r["mc_se"], "c_hat": _summary(est),
+               "ci95_coverage": _rate(cover)["rate"]}
+        if r["rate"] is None:
+            rec["power_reason"] = r["rate_reason"]
+            rec["mc_se_reason"] = r["mc_se_reason"]
+            rec["ci95_coverage_reason"] = "no completed worlds"
+        if est:
+            mean = float(np.mean(est))
+            rec["mean_bias_c_hat"] = mean - cmin
+            rec["relative_bias_c_hat"] = (mean - cmin) / cmin
+        else:
+            rec["mean_bias_c_hat"] = None
+            rec["mean_bias_c_hat_reason"] = "no completed worlds"
+            rec["relative_bias_c_hat"] = None
+            rec["relative_bias_c_hat_reason"] = "no completed worlds"
+        out[_sp_key(sp)] = rec
+        progress(f"power sp_corr={sp:g}: {_fmt_opt(r['rate'])} (failed {len(failed)})")
+    valid = [k for k, v in out.items() if v["power"] is not None]
+    if valid:
+        lowest_key = min(valid, key=lambda k: out[k]["power"])
+        return {"test": "Darcy c > 0, two-way clustered t(G-1), one-sided, alpha 0.05",
+                "by_sp_corr": out, "lowest": out[lowest_key]["power"],
+                "lowest_at_sp_corr": out[lowest_key]["sp_corr"]}
     return {"test": "Darcy c > 0, two-way clustered t(G-1), one-sided, alpha 0.05",
-            "by_sp_corr": out, "lowest": out[lowest_key]["power"],
-            "lowest_at_sp_corr": out[lowest_key]["sp_corr"]}
+            "by_sp_corr": out, "lowest": None, "lowest_reason": "no completed worlds",
+            "lowest_at_sp_corr": None, "lowest_at_sp_corr_reason": "no completed worlds"}
 
 
 def false_keep_block(layout, settings, worlds, progress) -> dict:
@@ -495,28 +534,70 @@ def false_keep_block(layout, settings, worlds, progress) -> dict:
     for j, sp in enumerate(SP_CORRS):
         params = world_params(settings, sp_corr=sp)
         keeps = {t: [] for t in LADDER}
+        conv = {t: [] for t in LADDER}
         vs = {t: {} for t in LADDER}
-        size, conv = [], []
+        size, failed = [], []
         for w in range(worlds):
-            syn = synthetic(layout, params, _seed("false_keep", j, w))
-            lad = ladder(syn, _all(syn))
+            try:
+                syn = synthetic(layout, params, _seed("false_keep", j, w))
+                lad = ladder(syn, _all(syn))
+                t1 = _darcy_test(syn, "greater")
+            except Exception as exc:
+                failed.append({"world": int(w), "error": f"{type(exc).__name__}: {exc}"})
+                continue
             for t in LADDER:
                 s = lad["steps"][t]
                 keeps[t].append(s["keep"])
+                conv[t].append(bool(s["all_converged"]))
                 vs[t][s["vs"]] = vs[t].get(s["vs"], 0) + 1
-                conv.append(s["all_converged"])
-            size.append(_darcy_test(syn, "greater")["p_value"] < ALPHA)
-        rec = {"worlds": worlds, "sp_corr": sp,
-               "size_test1": _rate(size)["rate"], "size_test1_mc_se": _rate(size)["mc_se"],
-               "all_cv_fits_converged_share": _rate(conv)["rate"]}
+            size.append(t1["p_value"] < ALPHA)
+        r_size = _rate(size)
+        rec = {**_failure_fields(worlds, len(size), failed),
+               "sp_corr": sp,
+               "size_test1_count": r_size["count"],
+               "size_test1": r_size["rate"],
+               "size_test1_mc_se": r_size["mc_se"]}
+        if r_size["rate"] is None:
+            rec["size_test1_reason"] = r_size["rate_reason"]
+            rec["size_test1_mc_se_reason"] = r_size["mc_se_reason"]
         for t in LADDER:
             r = _rate(keeps[t])
             rec[f"{t}_keep_rate"], rec[f"{t}_keep_mc_se"] = r["rate"], r["mc_se"]
+            if r["rate"] is None:
+                rec[f"{t}_keep_rate_reason"] = r["rate_reason"]
+                rec[f"{t}_keep_mc_se_reason"] = r["mc_se_reason"]
             rec[f"{t}_tested_against"] = vs[t]
+            r_cshare = _rate(conv[t])
+            rec[f"{t}_converged_worlds"] = int(sum(conv[t]))
+            rec[f"{t}_all_cv_fits_converged_share"] = r_cshare["rate"]
+            if r_cshare["rate"] is None:
+                rec[f"{t}_all_cv_fits_converged_share_reason"] = r_cshare["rate_reason"]
+            conv_keeps = [k for k, c in zip(keeps[t], conv[t]) if c]
+            r_conv = _rate(conv_keeps, empty_reason="no converged worlds")
+            rec[f"{t}_keep_rate_converged"] = r_conv["rate"]
+            rec[f"{t}_keep_mc_se_converged"] = r_conv["mc_se"]
+            if r_conv["rate"] is None:
+                rec[f"{t}_keep_rate_converged_reason"] = r_conv["rate_reason"]
+                rec[f"{t}_keep_mc_se_converged_reason"] = r_conv["mc_se_reason"]
         out[_sp_key(sp)] = rec
-        progress(f"false keep sp_corr={sp:g}: drag {rec['drag_keep_rate']:.3f}, "
-                 f"viscosity {rec['viscosity_keep_rate']:.3f}")
-    return {"world": "base (no P term), the ladder of spec 5.3 as frozen", "by_sp_corr": out}
+        progress(f"false keep sp_corr={sp:g}: drag {_fmt_opt(rec['drag_keep_rate'])}, "
+                 f"viscosity {_fmt_opt(rec['viscosity_keep_rate'])}, "
+                 f"size1 {_fmt_opt(rec['size_test1'])} (failed {len(failed)})")
+    valid = [k for k, v in out.items() if v["size_test1"] is not None]
+    if valid:
+        max_key = max(valid, key=lambda k: out[k]["size_test1"])
+        size_top = {"max_size_test1": out[max_key]["size_test1"],
+                    "max_size_test1_at_sp_corr": out[max_key]["sp_corr"]}
+    else:
+        size_top = {"max_size_test1": None, "max_size_test1_reason": "no completed worlds",
+                    "max_size_test1_at_sp_corr": None,
+                    "max_size_test1_at_sp_corr_reason": "no completed worlds"}
+    return {"world": "base (no P term), the ladder of spec 5.3 as frozen",
+            **size_top,
+            "size_test1_note": ("false-alarm rate of test 1 (Darcy c > 0, one-sided 5%) in "
+                                "the winsorised base world (no pull planted); checks whether "
+                                "clipping inflates false alarms"),
+            "by_sp_corr": out}
 
 
 def planted_terms(layout, settings, cmin) -> dict:
@@ -544,16 +625,31 @@ def recovery_block(layout, settings, planted, worlds, progress) -> dict:
         for j, sp in enumerate(SP_CORRS):
             params = world_params(settings, sp_corr=sp, **planted[term])
             est = {k: [] for k in planted[term]}
-            conv = []
+            conv, failed = [], []
             for w in range(worlds):
-                syn = synthetic(layout, params, _seed(term, j, w))
-                fitted = models.fit_model(term, syn, _all(syn))
-                for k in est:
-                    est[k].append(fitted.nonlinear[k])
-                conv.append(fitted.converged)
-            by[_sp_key(sp)] = {"worlds": worlds, "sp_corr": sp,
-                               "converged_share": _rate(conv)["rate"],
-                               "estimates": {k: _summary(v) for k, v in est.items()}}
+                try:
+                    syn = synthetic(layout, params, _seed(term, j, w))
+                    fitted = models.fit_model(term, syn, _all(syn))
+                    vals = {k: fitted.nonlinear[k] for k in est}
+                except Exception as exc:
+                    failed.append({"world": int(w), "error": f"{type(exc).__name__}: {exc}"})
+                    continue
+                for k, val in vals.items():
+                    est[k].append(val)
+                conv.append(bool(fitted.converged))
+            r_conv = _rate(conv)
+            rec = {**_failure_fields(worlds, len(conv), failed),
+                   "sp_corr": sp,
+                   "converged_worlds": int(sum(conv)),
+                   "converged_share": r_conv["rate"],
+                   "estimates": {k: _summary(v) for k, v in est.items()},
+                   "estimates_converged": {
+                       k: _summary([val for val, c in zip(v, conv) if c],
+                                   empty_reason="no converged worlds")
+                       for k, v in est.items()}}
+            if r_conv["rate"] is None:
+                rec["converged_share_reason"] = r_conv["rate_reason"]
+            by[_sp_key(sp)] = rec
         out[term] = {"planted": planted[term], "by_sp_corr": by}
         progress(f"recovery {term} done")
     return out
@@ -563,18 +659,32 @@ def payout_block(layout, settings, planted, cmin, worlds, progress) -> dict:
     out = {}
     for j, sp in enumerate(SP_CORRS):
         params = world_params(settings, sp_corr=sp, **planted["payout"])
-        est, less, greater = [], [], []
+        est, less, greater, failed = [], [], [], []
         for w in range(worlds):
-            syn = synthetic(layout, params, _seed("payout", j, w))
-            t = _darcy_test(syn, "less")
+            try:
+                syn = synthetic(layout, params, _seed("payout", j, w))
+                t = _darcy_test(syn, "less")
+                t_gt = _darcy_test(syn, "greater")
+            except Exception as exc:
+                failed.append({"world": int(w), "error": f"{type(exc).__name__}: {exc}"})
+                continue
             est.append(t["estimate"])
             less.append(t["p_value"] < ALPHA)
-            greater.append(_darcy_test(syn, "greater")["p_value"] < ALPHA)
-        out[_sp_key(sp)] = {"worlds": worlds, "sp_corr": sp,
-                            "share_c_negative": _rate(np.asarray(est) < 0)["rate"],
-                            "share_c_below_zero_at_5pct": _rate(less)["rate"],
-                            "share_test1_passes": _rate(greater)["rate"],
-                            "c_hat": _summary(est)}
+            greater.append(t_gt["p_value"] < ALPHA)
+        r_neg = _rate(np.asarray(est, dtype=float) < 0)
+        r_less = _rate(less)
+        r_gt = _rate(greater)
+        rec = {**_failure_fields(worlds, len(est), failed),
+               "sp_corr": sp,
+               "share_c_negative": r_neg["rate"],
+               "share_c_below_zero_at_5pct": r_less["rate"],
+               "share_test1_passes": r_gt["rate"],
+               "c_hat": _summary(est)}
+        if not est:
+            rec["share_c_negative_reason"] = r_neg["rate_reason"]
+            rec["share_c_below_zero_at_5pct_reason"] = r_less["rate_reason"]
+            rec["share_test1_passes_reason"] = r_gt["rate_reason"]
+        out[_sp_key(sp)] = rec
     progress("payout done")
     return {"planted": planted["payout"], "c_min": cmin, "by_sp_corr": out}
 
@@ -660,7 +770,8 @@ def calibrate(panel: CompanyPanel, *, quick: bool = False, stand_in: bool = Fals
             "power_at_c_min": lowest,
             "power_rule": "lowest power of test 1 at c_min over sp_corr in {0, 0.5, 0.8} "
                           "(ruling R13)",
-            "power_threshold": POWER_THRESHOLD, "testable": bool(lowest >= POWER_THRESHOLD),
+            "power_threshold": POWER_THRESHOLD,
+            "testable": bool(lowest is not None and lowest >= POWER_THRESHOLD),
             "test1": "Darcy c > 0 on the fit sample, two-way clustered (company, year), "
                      "t with G - 1 df, one-sided 5%",
             "test2": "block permutation of whole company P histories, 1000 draws, seed 19002, "
