@@ -188,3 +188,21 @@ Every task appends its rulings here.
 - Note on `test4`: in zero-refit holdout scoring, `cf_plus_darcy_c_test.estimate > 0` checks the
   fitted `cf_plus_darcy` slope from `fit.json` alongside clustered DM on Sets A and B (both
   failed DM regardless: `p = 0.8445` and `0.9929`).
+
+### Audit after the holdout (2026-12-21)
+- `experiments/companies/audit.py` writes `results/companies/audit.json`. Post hoc, holdout lock on,
+  no change to the frozen rules, the fit or the verdict.
+- Power: the synthetic residuals have kurtosis `4.55` against `29.34` in the real data, and the real
+  SE of `c` is `2.1` to `3.4` times the synthetic spread. Power at `c_min` with the real SE is about
+  `0.20`, not `0.720`.
+- Leverage pair: this question was left open for the owner before the freeze (see Tasks 3 and 6). The
+  run used the strict reading and no separate ruling is recorded here. It cost `16,575` of `18,911`
+  otherwise usable rows.
+- `identity_ok_only` dropped unchecked rows as well as failing ones, and `industry_demeaned_P` had no
+  industry medians for 2023-2025. Both are corrected in the text of the report; the stored fit and
+  holdout files are left as they ran.
+- Ruling R11 (the outcome's own lag as persistence for `J` and `dK`) was not applied: the run kept
+  `I_{t-1}`, as spec 5.3 ("the same models") allows. Now stated in the report.
+- Not done from ruling R16: the fast test that shuffling P histories leaves the calibration
+  unchanged (checked once by hand in the Task 6 review), one shared `sd_P` function, and the reason
+  beside a null `t_df`.

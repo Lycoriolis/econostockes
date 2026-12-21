@@ -13,7 +13,7 @@ into higher-return "depressions":
    later years.
 
 At every scale the fluid law failed to beat simpler baselines; each stage report says where and
-why. The way of thinking is borrowed from fluid dynamics (stock, flow, potential, carrying
+why. The company test was also too weak to rule a small effect out: its verdict is "not testable". The way of thinking is borrowed from fluid dynamics (stock, flow, potential, carrying
 capacity), but every fluid term had to be measurable and able to lose.
 
 Three rules hold everywhere in the code and the documents:
@@ -122,8 +122,8 @@ The reports are [18](docs/results/18-fluid-role-discovery.md) and
 reproduce the committed outputs on a repository that already holds them.
 
 **Code citations.** The results documents cite code by file and line (`economy.py:1764`) and
-give the commands above. Both refer to the tag `v1.0-writeup`; later commits may move code, so
-check out that tag (`git checkout v1.0-writeup`) to follow a citation or rerun a document exactly.
+give the commands above. Both refer to the code as it was at the tag `v1.0-writeup`. That tag is not
+in the repository at present, and later commits have moved code, so line numbers may be off.
 
 `experiments/money/money_smoke.py` is a one-seed run of every money and credit arm, kept as a smoke test;
 no results document is written from it.
@@ -151,8 +151,9 @@ uv run python -m experiments.money.trace_survival_b
   measured cause is never confused with a plausible one.
 - The commit history up to stage 17 was squashed into a single commit on 2026-12-13. Commit IDs
   cited in documents 08 to 17 (for example, where an experiment was committed before it ran) refer
-  to that earlier history, which is no longer published. Documents 18 and 19 cite commits that are
-  in this repository.
+  to that earlier history, which is no longer published. Documents 18 and 19 cite commits from
+  before the history cleanup of 2026-12-19; [docs/results/commit-sha-map.md](docs/results/commit-sha-map.md)
+  gives the current ones.
 
 ## License
 

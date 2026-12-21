@@ -1,0 +1,123 @@
+{
+ "note": "post hoc audit, no verdict; holdout lock on",
+ "git_sha": "e826c93a156fd3cb7806b757e842136cf78f4146",
+ "git_dirty": false,
+ "generated_at": "2026-12-21T20:41:33+00:00",
+ "inputs": {
+  "frozen_checksum": "sha256:8fe0501c8b29124f996caeaf43bd22f419830f03f1bc3d983b346354cff647db",
+  "fit_sha256": "sha256:c22f1360197cb16f6dd7a9f0c85121db0c4c99c90cbeacb1a96cdd9dded0c070",
+  "facts_sha256": "sha256:e7ecb538c26a6f24e82dea356daa35c241abdfb43f04a0d2607b72c8f6bb2e71"
+ },
+ "calibration_gap": {
+  "resid_kurtosis": {
+   "real": 29.34044739076396,
+   "synthetic_mean": 4.553807147043854
+  },
+  "real_se_c": 0.06147662914864982,
+  "df": 10,
+  "c_min": 0.05347862879612479,
+  "by_sp_corr": {
+   "0": {
+    "calibrated_power": 0.986,
+    "synthetic_sd_c_hat": 0.018318946251594272,
+    "real_se_over_synthetic_sd": 3.35590422638527
+   },
+   "0.5": {
+    "calibrated_power": 0.948,
+    "synthetic_sd_c_hat": 0.01877511543504434,
+    "real_se_over_synthetic_sd": 3.274367572403937
+   },
+   "0.8": {
+    "calibrated_power": 0.72,
+    "synthetic_sd_c_hat": 0.02876981248778227,
+    "real_se_over_synthetic_sd": 2.1368449716089466
+   }
+  },
+  "power_at_c_min_with_real_se": 0.20240509727234945,
+  "power_rule": "noncentral t with the fitted Darcy SE and G - 1 df; assumes that SE is the true sampling spread, so it is approximate",
+  "c_for_80pct_power_with_real_se": 0.16436297560816732,
+  "c_for_80pct_power_as_share_of_capital_per_sd_P": 0.030734328704418373,
+  "nearest_grid_points": [
+   {
+    "rho": 0.3,
+    "e_ar": -0.3,
+    "distance": 0.0017894618148256098
+   },
+   {
+    "rho": 0.0,
+    "e_ar": -0.0,
+    "distance": 0.0017906501691399733
+   },
+   {
+    "rho": 0.15,
+    "e_ar": -0.15,
+    "distance": 0.0017907768051070561
+   },
+   {
+    "rho": 0.2,
+    "e_ar": -0.2,
+    "distance": 0.00179347536227031
+   },
+   {
+    "rho": 0.05,
+    "e_ar": -0.05,
+    "distance": 0.0017948531482132857
+   },
+   {
+    "rho": 0.1,
+    "e_ar": -0.1,
+    "distance": 0.0018184194325933161
+   },
+   {
+    "rho": 0.25,
+    "e_ar": -0.25,
+    "distance": 0.0018437435985922141
+   }
+  ]
+ },
+ "sample_cost": {
+  "rows_in_sample": 28648,
+  "rows_if_field_not_required": {
+   "I": 2339,
+   "I_prev": 2337,
+   "S_prev": 2336,
+   "P_prev": 2344,
+   "sigma_prev": 2537,
+   "log_K_prev": 2336,
+   "leverage_prev": 18911,
+   "cash_prev": 2414,
+   "sales_growth_prev": 2444
+  },
+  "common": {
+   "rows": 2336,
+   "companies": 602,
+   "median_K_prev": 3730549191.546747,
+   "share_loss_making_prev_year": 0.1909246575342466,
+   "sd_P_prev": 0.1869905834370351
+  },
+  "without_leverage_requirement": {
+   "rows": 18911,
+   "companies": 3330,
+   "median_K_prev": 818087999.9999999,
+   "share_loss_making_prev_year": 0.33662947490878325,
+   "sd_P_prev": 0.28695934792638256
+  }
+ },
+ "identity_check": {
+  "failing": 233,
+  "unchecked": 135,
+  "as_run_ok_rows_only": {
+   "rows": 1968,
+   "c": -0.0016830496217515568,
+   "se": 0.041360628045238504,
+   "p_greater": 0.5158288209827793
+  },
+  "as_spec_7_4_drop_failing_only": {
+   "rows": 2103,
+   "c": 0.04941028484336159,
+   "se": 0.06393708473604037,
+   "p_greater": 0.228760125301103
+  }
+ },
+ "industry_medians_last_year": 2022
+}
