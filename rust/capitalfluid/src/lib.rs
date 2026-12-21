@@ -1,0 +1,388 @@
+//! Capital as a compressible fluid in a closed square box (docs/capital-fluid-model.md).
+//!
+//! Finite volumes, MUSCL + HLL, SSP-RK2. The pressure and the pull of the depressions are balanced
+//! exactly at rest (hydrostatic reconstruction), so a settled economy stays settled. Capital only
+//! moves through cell faces, so the total is conserved to rounding.
+
+/// Ghost layers on each side.
+const G: usize = 2;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Company {
+    pub x: f64,
+    pub y: f64,
+    /// How well it is doing: the depth of its dip in the potential.
+    pub depth: f64,
+    /// How agitated it is: extra temperature at its centre.
+    pub heat: f64,
+    pub size: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    pub n: usize,
+    pub len: f64,
+    pub gamma0: f64,
+    pub nu0: f64,
+    pub kappa: f64,
+    pub tau: f64,
+    /// The lubricant: friction and viscosity are divided by `1 + credit`.
+    pub credit: f64,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params { n: 96, len: 10.0, gamma0: 2.0, nu0: 0.3, kappa: 0.1, tau: 1.0, credit: 0.0 }
+    }
+}
+
+pub struct Fluid {
+    pub p: Params,
+    pub t: f64,
+    w: usize,
+    dx: f64,
+    pub rho: Vec<f64>,
+    pub mx: Vec<f64>,
+    pub my: Vec<f64>,
+    pub temp: Vec<f64>,
+    pub phi: Vec<f64>,
+    target: Vec<f64>,
+    /// No company has been hot so far, so the temperature is 1 everywhere.
+    cold: bool,
+    /// exp(phi), used while cold instead of calling exp at every face.
+    pull: Vec<f64>,
+    u: Vec<f64>,
+    v: Vec<f64>,
+    d: [Vec<f64>; 4],
+}
+
+/// Monotonised-central slope.
+#[inline]
+fn slope(a: f64, b: f64) -> f64 {
+    let s = 0.5 * (1.0f64.copysign(a) + 1.0f64.copysign(b));
+    s * (0.5 * (a + b).abs()).min(2.0 * a.abs()).min(2.0 * b.abs())
+}
+
+impl Fluid {
+    pub fn new(p: Params) -> Self {
+        let w = p.n + 2 * G;
+        let z = || vec![0.0; w * w];
+        Fluid {
+            p,
+            t: 0.0,
+            w,
+            dx: p.len / p.n as f64,
+            rho: vec![1.0; w * w],
+            mx: z(),
+            my: z(),
+            temp: vec![1.0; w * w],
+            phi: z(),
+            target: vec![1.0; w * w],
+            cold: true,
+            pull: vec![1.0; w * w],
+            u: z(),
+            v: z(),
+            d: [z(), z(), z(), z()],
+        }
+    }
+
+    #[inline]
+    pub fn at(&self, i: usize, j: usize) -> usize {
+        (j + G) * self.w + i + G
+    }
+
+    /// Cell centre.
+    #[inline]
+    pub fn pos(&self, i: usize) -> f64 {
+        (i as f64 + 0.5) * self.dx
+    }
+
+    pub fn dx(&self) -> f64 {
+        self.dx
+    }
+
+    pub fn set_companies(&mut self, cs: &[Company]) {
+        let n = self.p.n;
+        self.phi.fill(0.0);
+        self.target.fill(1.0);
+        self.cold &= cs.iter().all(|c| c.heat == 0.0);
+        for c in cs {
+            let reach = 5.0 * c.size;
+            let lo = |x: f64| (((x - reach) / self.dx).floor().max(0.0)) as usize;
+            let hi = |x: f64| (((x + reach) / self.dx).ceil().max(0.0) as usize).min(n);
+            for j in lo(c.y)..hi(c.y) {
+                for i in lo(c.x)..hi(c.x) {
+                    let (dx, dy) = (self.pos(i) - c.x, self.pos(j) - c.y);
+                    let g = (-(dx * dx + dy * dy) / (2.0 * c.size * c.size)).exp();
+                    let k = self.at(i, j);
+                    self.phi[k] -= c.depth * g;
+                    self.target[k] += c.heat * g;
+                }
+            }
+        }
+        mirror(&mut self.phi, n, self.w, 1.0, 1.0);
+        for (e, f) in self.pull.iter_mut().zip(&self.phi) {
+            *e = f.exp();
+        }
+    }
+
+    pub fn total(&self) -> f64 {
+        self.sum(|s, k| s.rho[k])
+    }
+
+    /// Sum over cells times the cell area.
+    pub fn sum(&self, f: impl Fn(&Self, usize) -> f64) -> f64 {
+        let mut s = 0.0;
+        for j in 0..self.p.n {
+            for i in 0..self.p.n {
+                s += f(self, self.at(i, j));
+            }
+        }
+        s * self.dx * self.dx
+    }
+
+    /// Capital within `radius` of a point.
+    pub fn capital_near(&self, x: f64, y: f64, radius: f64) -> f64 {
+        disc(self, &self.rho, x, y, radius)
+    }
+
+    /// The resting state for the present depressions, at temperature 1: rho = C exp(-phi).
+    pub fn resting(&self) -> Vec<f64> {
+        let z = self.sum(|s, k| (-s.phi[k]).exp());
+        let c = self.total() / z;
+        self.phi.iter().map(|f| c * (-f).exp()).collect()
+    }
+
+    /// Share of all capital that would have to move to reach the resting state.
+    pub fn misplaced(&self) -> f64 {
+        let eq = self.resting();
+        0.5 * self.sum(|s, k| (s.rho[k] - eq[k]).abs()) / self.total()
+    }
+
+    /// Capital-weighted root mean square speed.
+    pub fn agitation(&self) -> f64 {
+        let e = self.sum(|s, k| (s.mx[k].powi(2) + s.my[k].powi(2)) / s.rho[k]);
+        (e / self.total()).sqrt()
+    }
+
+    fn lubricated(&self, x: f64) -> f64 {
+        x / (1.0 + self.p.credit)
+    }
+
+    fn primitives(&mut self) -> f64 {
+        let (n, w) = (self.p.n, self.w);
+        let mut fastest: f64 = 0.0;
+        for k in 0..w * w {
+            self.u[k] = self.mx[k] / self.rho[k];
+            self.v[k] = self.my[k] / self.rho[k];
+        }
+        for j in 0..n {
+            for i in 0..n {
+                let k = self.at(i, j);
+                let c = self.temp[k].sqrt();
+                fastest = fastest.max(self.u[k].abs() + self.v[k].abs() + 2.0 * c);
+            }
+        }
+        mirror(&mut self.rho, n, w, 1.0, 1.0);
+        mirror(&mut self.temp, n, w, 1.0, 1.0);
+        mirror(&mut self.u, n, w, -1.0, 1.0);
+        mirror(&mut self.v, n, w, 1.0, -1.0);
+        fastest
+    }
+
+    fn rates(&mut self) {
+        let nu = self.lubricated(self.p.nu0);
+        let (n, w, h) = (self.p.n, self.w, 1.0 / self.dx);
+        let mut d = std::mem::take(&mut self.d);
+        for a in d.iter_mut() {
+            a.fill(0.0);
+        }
+        for dir in 0..2 {
+            let (s, o) = if dir == 0 { (1, w) } else { (w, 1) };
+            let (un, ut) = if dir == 0 { (&self.u, &self.v) } else { (&self.v, &self.u) };
+            let (r, t, phi) = (&self.rho, &self.temp, &self.phi);
+            let (cold, pull) = (self.cold, &self.pull);
+            for b in 0..n {
+                for a in 0..=n {
+                    // The face between cell `l` and cell `q = l + s`.
+                    let q = if dir == 0 { (b + G) * w + a + G } else { (a + G) * w + b + G };
+                    let l = q - s;
+                    let face = 0.5 * (phi[l] + phi[q]);
+                    // Density at the face, corrected for the pull between centre and face.
+                    let (el, eq) = if cold {
+                        let e = (pull[l] / pull[q]).sqrt();
+                        (e, 1.0 / e)
+                    } else {
+                        (((phi[l] - face) / t[l]).exp(), ((phi[q] - face) / t[q]).exp())
+                    };
+                    // Slopes of what is left after removing the resting profile seen by the cell.
+                    let rest = |k: usize, m: usize| {
+                        r[m] * if cold {
+                            pull[m] / pull[k]
+                        } else {
+                            ((phi[m] - phi[k]) / t[k]).exp()
+                        }
+                    };
+                    let sl = slope(r[l] - rest(l, l - s), rest(l, q) - r[l]);
+                    let sq = slope(r[q] - rest(q, l), rest(q, q + s) - r[q]);
+                    let rl = (r[l] + 0.5 * sl) * el;
+                    let rr = (r[q] - 0.5 * sq) * eq;
+                    let rec = |f: &[f64]| {
+                        (
+                            f[l] + 0.5 * slope(f[l] - f[l - s], f[q] - f[l]),
+                            f[q] - 0.5 * slope(f[q] - f[l], f[q + s] - f[q]),
+                        )
+                    };
+                    let ((ul, ur), (vl, vr)) = (rec(un), rec(ut));
+                    let (tl, tr) = if cold { (1.0, 1.0) } else { rec(t) };
+                    let (cl, cr) = if cold { (1.0, 1.0) } else { (tl.sqrt(), tr.sqrt()) };
+                    let lo = (ul - cl).min(ur - cr).min(0.0);
+                    let hi = (ul + cl).max(ur + cr).max(0.0);
+                    let hll = |fl: f64, fr: f64, ql: f64, qr: f64| {
+                        (hi * fl - lo * fr + lo * hi * (qr - ql)) / (hi - lo)
+                    };
+                    let wall = a == 0 || a == n;
+                    let fm = if wall { 0.0 } else { hll(rl * ul, rr * ur, rl, rr) };
+                    let mut fn_ =
+                        hll(rl * (ul * ul + tl), rr * (ur * ur + tr), rl * ul, rr * ur);
+                    let mut ft = fm * if fm > 0.0 { vl } else { vr };
+                    // Viscous stress at the face.
+                    let mu = nu * 0.5 * (r[l] + r[q]);
+                    let dn = |f: &[f64]| (f[q] - f[l]) * h;
+                    let dt_ = |f: &[f64]| (f[l + o] + f[q + o] - f[l - o] - f[q - o]) * 0.25 * h;
+                    fn_ -= mu * (4.0 / 3.0 * dn(un) - 2.0 / 3.0 * dt_(ut));
+                    ft -= mu * (dn(ut) + dt_(un));
+                    let (kn, kt) = if dir == 0 { (1, 2) } else { (2, 1) };
+                    // The pull, written as the pressure the resting profile would have at the face.
+                    let (pl, pq) = (r[l] * t[l] * el, r[q] * t[q] * eq);
+                    if a > 0 {
+                        d[0][l] -= fm * h;
+                        d[kn][l] += (pl - fn_) * h;
+                        d[kt][l] -= ft * h;
+                    }
+                    if a < n {
+                        d[0][q] += fm * h;
+                        d[kn][q] += (fn_ - pq) * h;
+                        d[kt][q] += ft * h;
+                    }
+                }
+            }
+        }
+        let (kap, tau) = (self.p.kappa * h * h, 1.0 / self.p.tau);
+        for j in 0..if self.cold { 0 } else { n } {
+            for i in 0..n {
+                let k = self.at(i, j);
+                let t = &self.temp;
+                let up = |vel: f64, s: usize| {
+                    vel * h * if vel > 0.0 { t[k] - t[k - s] } else { t[k + s] - t[k] }
+                };
+                d[3][k] = kap * (t[k - 1] + t[k + 1] + t[k - w] + t[k + w] - 4.0 * t[k])
+                    - up(self.u[k], 1)
+                    - up(self.v[k], w)
+                    + (self.target[k] - t[k]) * tau;
+            }
+        }
+        self.d = d;
+    }
+
+    /// One step no longer than `limit`. Returns its length.
+    pub fn step(&mut self, limit: f64) -> f64 {
+        let fastest = self.primitives();
+        let heat = if self.cold { 0.0 } else { self.p.kappa };
+        let nu = self.lubricated(self.p.nu0).max(heat).max(1e-9);
+        let dt = (0.45 * self.dx / fastest).min(0.15 * self.dx * self.dx / nu).min(limit);
+        let old = [self.rho.clone(), self.mx.clone(), self.my.clone(), self.temp.clone()];
+        for stage in 0..2 {
+            if stage == 1 {
+                self.primitives();
+            }
+            self.rates();
+            for (f, field) in
+                [&mut self.rho, &mut self.mx, &mut self.my, &mut self.temp].into_iter().enumerate()
+            {
+                for j in 0..self.p.n {
+                    let row = (j + G) * self.w + G;
+                    for k in row..row + self.p.n {
+                        let next = field[k] + dt * self.d[f][k];
+                        field[k] = if stage == 0 { next } else { 0.5 * (old[f][k] + next) };
+                    }
+                }
+            }
+        }
+        let keep = (-self.lubricated(self.p.gamma0) * dt).exp();
+        self.mx.iter_mut().for_each(|m| *m *= keep);
+        self.my.iter_mut().for_each(|m| *m *= keep);
+        self.t += dt;
+        dt
+    }
+
+    pub fn run_to(&mut self, t: f64) {
+        while self.t < t - 1e-12 {
+            self.step(t - self.t);
+        }
+    }
+
+    /// Cell averages on a coarse `m` x `m` map.
+    pub fn coarse(&self, f: &[f64], m: usize) -> Vec<f64> {
+        let b = self.p.n / m;
+        let mut out = Vec::with_capacity(m * m);
+        for cj in 0..m {
+            for ci in 0..m {
+                let mut s = 0.0;
+                for j in 0..b {
+                    for i in 0..b {
+                        s += f[self.at(ci * b + i, cj * b + j)];
+                    }
+                }
+                out.push(s / (b * b) as f64);
+            }
+        }
+        out
+    }
+}
+
+pub fn disc(s: &Fluid, f: &[f64], x: f64, y: f64, radius: f64) -> f64 {
+    let mut c = 0.0;
+    for j in 0..s.p.n {
+        for i in 0..s.p.n {
+            if (s.pos(i) - x).powi(2) + (s.pos(j) - y).powi(2) <= radius * radius {
+                c += f[s.at(i, j)];
+            }
+        }
+    }
+    c * s.dx * s.dx
+}
+
+/// Closed walls: copy the edge cells outward, flipping the velocity across the wall.
+fn mirror(f: &mut [f64], n: usize, w: usize, sx: f64, sy: f64) {
+    for j in G..n + G {
+        for g in 0..G {
+            f[j * w + G - 1 - g] = sx * f[j * w + G + g];
+            f[j * w + G + n + g] = sx * f[j * w + G + n - 1 - g];
+        }
+    }
+    for g in 0..G {
+        for i in 0..w {
+            f[(G - 1 - g) * w + i] = sy * f[(G + g) * w + i];
+            f[(G + n + g) * w + i] = sy * f[(G + n - 1 - g) * w + i];
+        }
+    }
+}
+
+/// Small seeded generator (SplitMix64), so every run can be repeated.
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn uniform(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    pub fn normal(&mut self) -> f64 {
+        let r = (-2.0 * (1.0 - self.uniform()).ln()).sqrt();
+        r * (std::f64::consts::TAU * self.uniform()).cos()
+    }
+}

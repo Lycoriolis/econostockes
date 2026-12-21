@@ -1,0 +1,9 @@
+[{"credit":0,"gamma0":2,"n":48,"settle":1.670000e1,"settled":true,"peak":9.999148e-1},
+{"credit":3,"gamma0":2,"n":48,"settle":6.800000e0,"settled":true,"peak":1.061148e0},
+{"credit":30,"gamma0":2,"n":48,"settle":5.050000e1,"settled":true,"peak":1.344010e0},
+{"credit":0,"gamma0":2,"n":72,"settle":1.670000e1,"settled":true,"peak":9.999138e-1},
+{"credit":3,"gamma0":2,"n":72,"settle":6.800000e0,"settled":true,"peak":1.060716e0},
+{"credit":30,"gamma0":2,"n":72,"settle":5.060000e1,"settled":true,"peak":1.344423e0},
+{"credit":0,"gamma0":2,"n":96,"settle":1.680000e1,"settled":true,"peak":9.999130e-1},
+{"credit":3,"gamma0":2,"n":96,"settle":6.800000e0,"settled":true,"peak":1.060900e0},
+{"credit":30,"gamma0":2,"n":96,"settle":5.060000e1,"settled":true,"peak":1.346460e0}]

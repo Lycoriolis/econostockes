@@ -1,7 +1,15 @@
 # Econostockes
 
-A personal research project that tests, at three scales, whether capital flows like a fluid
-into higher-return "depressions":
+A personal research project about one idea: capital behaves like a fluid, and a company doing well
+is a depression that pulls it in.
+
+**The model.** [`rust/capitalfluid`](docs/capital-fluid-model.md) builds the idea directly: a 2D
+Navier-Stokes fluid where the fluid is capital, companies are depressions and hot spots, and credit
+is a lubricant that adds no capital. It shows what the idea implies, in arbitrary units. It is not
+fitted to data.
+
+**The tests.** The rest of the project tests, at three scales, whether capital really flows like a
+fluid into higher-return "depressions":
 
 1. **A simulated closed economy** (stages 1 to 17): an agent-based model of households, firms,
    banks and a government on a graph of markets.
@@ -44,6 +52,7 @@ Three rules hold everywhere in the code and the documents:
 |---|---|
 | `src/econostockes/` | the model: `economy.py` and its `_economy_*.py` parts, banks, money, firms, measures; `discovery/` (stage 18, Z.1 role discovery) and `companies/` (stage 19, SEC company test) |
 | `rust/fluidnet/` | the batched network simulator and the synthetic company-panel generator, bound to Python with PyO3 and maturin (see its README) |
+| `rust/capitalfluid/` | the capital-fluid simulator and its experiments ([model, predictions and results](docs/capital-fluid-model.md)); figures exported by `experiments/fluid/` |
 | `experiments/` | one module per results document, in four blocks: `wealth/`, `economy/`, `money/`, `transport/`; `common.py` holds what they share, and the `trace_*` scripts of documents 12 to 17 sit beside their experiments |
 | `tests/` | the test suite in four areas (`model/`, `measures/`, `money/`, `experiments/`), including values pinned from the experiments; `test_golden.py` and `golden/` pin the exactness fingerprints |
 | `tools/` | `golden.py`, the exactness harness: `python -m tools.golden {fingerprints,experiments,traces} {record,check}` |
