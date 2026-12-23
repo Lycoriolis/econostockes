@@ -1,0 +1,303 @@
+//! Companies that can overheat: the runs of docs/company-reactions-design.md, "Built version".
+//! Usage: react <one|grid|control|refine|economy|warn|freeze|hype|less|prevent|prevent_one|film|chance> <out.json> [seed]
+use capitalfluid::react::{Event, Rules, TwoFluids};
+use capitalfluid::{Company, Params, Rng};
+use rayon::prelude::*;
+
+fn arr<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
+    format!("[{}]", v.into_iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
+}
+fn num(x: f64) -> String {
+    if x == 0.0 { "0".into() } else { format!("{x:.4e}") }
+}
+fn nums(v: impl IntoIterator<Item = f64>) -> String {
+    arr(v.into_iter().map(num))
+}
+fn events(v: &[Event]) -> String {
+    arr(v.iter().map(|e| format!("[{:.3},{},{:.3},{:.3}]", e.t, e.firm, e.x, e.y)))
+}
+
+/// Prevention settings: hype level, call time.
+const SETTINGS: [(f64, f64); 6] =
+    [(0.1, 1.0), (0.2, 1.0), (0.4, 1.0), (0.1, 0.25), (0.2, 0.25), (0.4, 0.25)];
+const CREDIT: [f64; 7] = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
+
+/// One company, left alone for `calm` time units, then given `news`, then watched for 40 more.
+fn one(credit: f64, hype: f64, n: usize, news: f64, calm: usize, repay_time: f64) -> String {
+    one_with(Rules { credit, hype, repay_time, ..Rules::default() }, n, news, calm)
+}
+
+fn one_with(r: Rules, n: usize, news: f64, calm: usize) -> String {
+    let r = Rules { fail_below: 0.0, ..r };
+    let (credit, hype, repay_time) = (r.credit, r.hype, r.repay_time);
+    let firm = Company { x: 5.0, y: 5.0, depth: 1.0, heat: 0.0, size: 0.6 };
+    let mut s = TwoFluids::new(Params { n, ..Params::default() }, r, vec![firm]);
+    let mut rows = vec![vec![]; 4];
+    for k in 0..=(calm + 40) * 10 {
+        s.run_to(k as f64 * 0.1);
+        if k == calm * 10 {
+            s.companies[0].depth += news;
+            s.apply();
+        }
+        let f = &s.firms[0];
+        for (row, x) in rows.iter_mut().zip([f.money, f.temp, f.credit, f.hype]) {
+            row.push(x);
+        }
+    }
+    let warn = (r.warn_hype, r.warn_time);
+    let r = rows.into_iter().map(nums).collect::<Vec<_>>();
+    format!(
+        "{{\"warn_hype\":{},\"warn_time\":{},\"credit\":{credit},\"hype_per_volume\":{hype},\"n\":{n},\"news\":{news},\"calm\":{calm},\"repay_time\":{repay_time},\"dt\":0.1,\"fires\":{},\"money\":{},\"temp\":{},\"credit_near\":{},\"hype\":{}}}",
+        warn.0, warn.1, nums(s.fires.iter().map(|e| e.t)), r[0], r[1], r[2], r[3]
+    )
+}
+
+const FIRMS: usize = 120;
+const LEN: f64 = 24.0;
+/// Cells a side: the same cell size as 48 on the one-company map.
+const CELLS: usize = 115;
+const APART: f64 = 1.4;
+const TICK: f64 = 0.1;
+/// News: mean depth, spread, average time between news.
+const FORTUNE: (f64, f64, f64) = (0.8, 0.4, 10.0);
+const REBIRTH: f64 = 10.0;
+const END: f64 = 120.0;
+
+/// 120 companies whose fortunes change by sudden news. The news is the same for a given seed.
+fn economy(seed: u64, r: Rules, n: usize, detail: bool) -> String {
+    economy_seen(seed, r, n, detail, |_, _| {})
+}
+
+/// The same, showing the state to `see` every 0.5 time units.
+fn economy_seen(
+    seed: u64,
+    r: Rules,
+    n: usize,
+    detail: bool,
+    mut see: impl FnMut(usize, &TwoFluids),
+) -> String {
+    let mut rng = Rng(seed.wrapping_mul(1_000_003) + 29);
+    let mut births = Rng(seed.wrapping_mul(7_000_003) + 31);
+    let depth = |z: f64| (FORTUNE.0 + FORTUNE.1 * z).max(0.0);
+    let spot = |g: &mut Rng| (1.0 + g.uniform() * (LEN - 2.0), 1.0 + g.uniform() * (LEN - 2.0));
+    let mut cs: Vec<Company> = vec![];
+    while cs.len() < FIRMS {
+        let (x, y) = spot(&mut rng);
+        if cs.iter().all(|c| (c.x - x).hypot(c.y - y) > APART) {
+            cs.push(Company { x, y, depth: depth(rng.normal()), heat: 0.0, size: 0.6 });
+        }
+    }
+    let mut s = TwoFluids::new(Params { n, len: LEN, ..Params::default() }, r, cs);
+    let start = s.money.total();
+    let news = 1.0 - (-TICK / FORTUNE.2).exp();
+    let mut died = vec![f64::NAN; FIRMS];
+    let (mut gap, mut wild, mut alive, mut hot) = (vec![], vec![], vec![], vec![]);
+    let (mut level, mut output) = (vec![], vec![]);
+    let mut table = vec![vec![]; 8];
+    for k in 1..=(END / TICK).round() as usize {
+        let (mut moved, mut told) = (false, vec![]);
+        for i in 0..FIRMS {
+            let (u, z) = (rng.uniform(), rng.normal());
+            if s.firms[i].alive && u < news {
+                told.push((i, depth(z)));
+            } else if !s.firms[i].alive {
+                if died[i].is_nan() {
+                    died[i] = s.money.t;
+                }
+                if s.money.t - died[i] >= REBIRTH {
+                    let (x, y) = spot(&mut births);
+                    let free = (0..FIRMS).all(|j| {
+                        !s.firms[j].alive
+                            || (s.companies[j].x - x).hypot(s.companies[j].y - y) > APART
+                    });
+                    let h = s.money.dx();
+                    let calm = s.money.temp[s.money.at((x / h) as usize, (y / h) as usize)] < 1.1;
+                    if free && calm {
+                        s.companies[i] = Company { x, y, depth: 0.0, ..s.companies[i] };
+                        s.settle_in(i);
+                        died[i] = f64::NAN;
+                        moved = true;
+                    }
+                }
+            }
+        }
+        if moved {
+            s.apply();
+        }
+        if !told.is_empty() {
+            s.news(&told);
+        }
+        s.run_to(k as f64 * TICK);
+        if k % 5 == 0 {
+            see(k, &s);
+            gap.push(s.money.misplaced());
+            wild.push(s.money.agitation());
+            level.push(s.credit.as_ref().map_or(0.0, |c| c.total() / (LEN * LEN)));
+            let up = s.firms.iter().filter(|f| f.alive);
+            alive.push(up.clone().count() as f64);
+            hot.push(up.filter(|f| f.on_fire).count() as f64);
+            let rest = s.money.resting();
+            output.push(
+                (0..FIRMS)
+                    .filter(|&i| s.firms[i].alive)
+                    .map(|i| s.solid(i) * s.firms[i].money.min(s.around(i, &rest)))
+                    .sum::<f64>()
+                    / FIRMS as f64,
+            );
+            if detail {
+                for (i, f) in s.firms.iter().enumerate() {
+                    let c = s.companies[i];
+                    let by = (s.companies.iter().zip(&s.firms).enumerate())
+                        .filter(|&(j, (o, g))| {
+                            j != i && g.alive && (o.x - c.x).hypot(o.y - c.y) < 2.5
+                        })
+                        .fold((0.0, 0.0), |a, (_, (_, g))| (a.0 + g.temp, a.1 + 1.0));
+                    let nearby = if by.1 > 0.0 { by.0 / by.1 } else { 1.0 };
+                    let live = f64::from(f.alive);
+                    let gap = s.around(i, &rest) - f.money;
+                    for (row, x) in table
+                        .iter_mut()
+                        .zip([live, f.money, f.temp, f.credit, f.hype, c.depth, nearby, gap])
+                    {
+                        row.push(x);
+                    }
+                }
+            }
+        }
+    }
+    let t = table.into_iter().map(nums).collect::<Vec<_>>();
+    let chances = arr(s.chances.iter().map(|c| {
+        format!("[{:.3},{:.3},{},{:.4},{}]", c.start, c.end, c.firm, c.rise, u8::from(c.seized))
+    }));
+    format!(
+        "{{\"window\":{},\"output\":{},\"chances\":{chances},\"warn_hype\":{},\"warn_time\":{},\"credit_present\":{},\"seed\":{seed},\"credit\":{},\"hype_per_volume\":{},\"freeze\":{},\"n\":{n},\"firms\":{FIRMS},\"end\":{END},\"dt\":0.5,\"drift\":{},\"fires\":{},\"failures\":{},\"misplaced\":{},\"agitation\":{},\"alive\":{},\"on_fire\":{},\"table\":{{\"alive\":{},\"money\":{},\"temp\":{},\"credit\":{},\"hype\":{},\"depth\":{},\"nearby\":{},\"gap\":{}}}}}",
+        r.window, nums(output), r.warn_hype, r.warn_time, nums(level), r.credit, r.hype, r.freeze, num(s.money.total() / start - 1.0), events(&s.fires),
+        events(&s.failures), nums(gap), nums(wild), nums(alive), nums(hot), t[0], t[1], t[2], t[3],
+        t[4], t[5], t[6], t[7]
+    )
+}
+
+/// One economy as a picture: money on a coarser map (1000 = average), and which companies burn.
+fn film(seed: u64, r: Rules, m: usize, from: f64, to: f64) -> String {
+    let (mut maps, mut burning, mut people) = (vec![], vec![], vec![]);
+    economy_seen(seed, r, CELLS, false, |k, s| {
+        let t = k as f64 * TICK;
+        if t < from - 1e-9 || t > to + 1e-9 {
+            return;
+        }
+        // Money in each coarse cell, sharing out the fine cells that straddle two of them.
+        let part = |i: usize, a: usize| -> f64 {
+            let (lo, hi) = (i as f64 / CELLS as f64, (i + 1) as f64 / CELLS as f64);
+            let (b, c) = (a as f64 / m as f64, (a + 1) as f64 / m as f64);
+            (hi.min(c) - lo.max(b)).max(0.0) * m as f64
+        };
+        let mean = s.money.total() / (LEN * LEN);
+        let map = (0..m * m).map(|q| {
+            let near = |a: usize| (a * CELLS / m)..((a + 1) * CELLS).div_ceil(m).min(CELLS);
+            let (y, x) = (q / m, q % m);
+            let sum: f64 = near(y)
+                .flat_map(|b| near(x).map(move |c| (b, c)))
+                .map(|(b, c)| part(b, y) * part(c, x) * s.money.rho[s.money.at(c, b)])
+                .sum();
+            (1000.0 * sum / mean).round()
+        });
+        maps.push(arr(map));
+        let firms = || s.firms.iter().zip(&s.companies).filter(|(f, _)| f.alive);
+        let spots = || {
+            arr(firms()
+                .filter(|(f, _)| f.on_fire)
+                .map(|(_, c)| format!("[{:.3},{:.3}]", c.x / LEN, c.y / LEN)))
+        };
+        burning.push(spots());
+        people.push(firms().count());
+    });
+    format!(
+        "{{\"seed\":{seed},\"credit\":{},\"warn_hype\":{},\"cells\":{m},\"from\":{from},\"dt\":0.5,\"alive\":{},\"burning\":{},\"maps\":{}}}",
+        r.credit, r.warn_hype, arr(people), arr(burning), arr(maps)
+    )
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    assert!(a.len() >= 3, "usage: react <experiment> <out.json> [seed]");
+    let seed: u64 = a.get(3).map_or(0, |s| s.parse().unwrap());
+    let base = Rules::default();
+    let cross = |xs: &[f64], ys: &[f64]| -> Vec<(f64, f64)> {
+        xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x, y))).collect()
+    };
+    let started = std::time::Instant::now();
+    let rows: Vec<String> = match a[1].as_str() {
+        "one" => CREDIT.into_par_iter().map(|c| one(c, 1.0, 96, 0.5, 40, 10.0)).collect(),
+        "grid" => cross(&CREDIT, &[0.25, 0.5, 1.0, 2.0, 4.0, 8.0])
+            .into_par_iter().map(|(c, h)| one(c, h, 48, 0.5, 40, 10.0)).collect(),
+        "refine" => cross(&[1.0, 4.0], &[48.0, 72.0, 96.0])
+            .into_par_iter().map(|(c, n)| one(c, 1.0, n as usize, 0.5, 40, 10.0)).collect(),
+        "control" => cross(&[0.0, 0.5, 1e9], &[0.0, 2.0, 4.0, 8.0, 16.0])
+            .into_par_iter()
+            .map(|(kind, c)| {
+                let (news, repay) = if kind > 1.0 { (0.5, 1e9) } else { (kind, 10.0) };
+                one(c, 1.0, 48, news, 40, repay)
+            })
+            .collect(),
+        // One seed per file, so an interrupted batch keeps what it finished.
+        "economy" => CREDIT
+            .into_par_iter()
+            .map(|credit| economy(seed, Rules { credit, ..base }, CELLS, true))
+            .collect(),
+        "warn" => [1.0, 2.0, 4.0, 8.0]
+            .into_par_iter()
+            .map(|credit| economy(seed, Rules { credit, ..base }, CELLS, true))
+            .collect(),
+        "prevent_one" => cross(&[2.0, 4.0, 8.0], &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+            .into_par_iter()
+            .map(|(credit, v)| {
+                let (warn_hype, warn_time) =
+                    if v == 0.0 { (0.0, 1.0) } else { SETTINGS[v as usize - 1] };
+                one_with(Rules { credit, warn_hype, warn_time, ..base }, 48, 0.5, 40)
+            })
+            .collect(),
+        // For the blog: the same companies and news without credit and with it.
+        "film" => [0.0, 2.0]
+            .into_par_iter()
+            .map(|credit| film(seed, Rules { credit, ..base }, 40, 20.0, 60.0))
+            .collect(),
+        "less" => [0.0, 0.5, 1.0, 2.0, 4.0]
+            .into_par_iter()
+            .map(|credit| economy(seed, Rules { credit, ..base }, CELLS, true))
+            .collect(),
+        "prevent" => {
+            // All settings, or only the one named after the seed.
+            let one: Option<usize> = a.get(4).map(|s| s.parse().unwrap());
+            let jobs: Vec<_> = [2.0, 4.0]
+                .iter()
+                .flat_map(|&c| (0..6).filter(move |&k| one.is_none_or(|o| o == k)).map(move |k| (c, k)))
+                .collect();
+            jobs.into_par_iter()
+                .map(|(credit, k)| {
+                    let (warn_hype, warn_time) = SETTINGS[k];
+                    economy(seed, Rules { credit, warn_hype, warn_time, ..base }, CELLS, true)
+                })
+                .collect()
+        }
+        // Chances that close: credit without prevention, then with it.
+        "chance" => cross(&[1.5, 1.0, 3.0], &[0.0, 0.5, 1.0, 2.0, 4.0, -2.0, -4.0])
+            .into_par_iter()
+            .map(|(window, c)| {
+                let warn_hype = if c < 0.0 { 0.2 } else { 0.0 };
+                let r = Rules { credit: c.abs(), window, warn_hype, ..base };
+                economy(seed, r, CELLS, false)
+            })
+            .collect(),
+        "freeze" => [2.0, 4.0, 8.0]
+            .into_par_iter()
+            .map(|credit| economy(seed, Rules { credit, freeze: false, ..base }, CELLS, false))
+            .collect(),
+        "hype" => cross(&[0.5, 2.0], &[0.0, 1.0, 4.0])
+            .into_par_iter()
+            .map(|(hype, credit)| economy(seed, Rules { credit, hype, ..base }, CELLS, false))
+            .collect(),
+        other => panic!("unknown experiment {other}"),
+    };
+    std::fs::write(&a[2], format!("[{}]\n", rows.join(",\n"))).unwrap();
+    println!("{} {} runs in {:.0?}", a[1], rows.len(), started.elapsed());
+}

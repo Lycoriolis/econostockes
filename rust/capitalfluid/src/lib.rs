@@ -4,6 +4,8 @@
 //! exactly at rest (hydrostatic reconstruction), so a settled economy stays settled. Capital only
 //! moves through cell faces, so the total is conserved to rounding.
 
+pub mod react;
+
 /// Ghost layers on each side.
 const G: usize = 2;
 
@@ -47,6 +49,8 @@ pub struct Fluid {
     pub temp: Vec<f64>,
     pub phi: Vec<f64>,
     target: Vec<f64>,
+    /// Credit at each place. When present it replaces the single number `p.credit`.
+    pub oil: Option<Vec<f64>>,
     /// No company has been hot so far, so the temperature is 1 everywhere.
     cold: bool,
     /// exp(phi), used while cold instead of calling exp at every face.
@@ -78,6 +82,7 @@ impl Fluid {
             temp: vec![1.0; w * w],
             phi: z(),
             target: vec![1.0; w * w],
+            oil: None,
             cold: true,
             pull: vec![1.0; w * w],
             u: z(),
@@ -201,7 +206,7 @@ impl Fluid {
             let (s, o) = if dir == 0 { (1, w) } else { (w, 1) };
             let (un, ut) = if dir == 0 { (&self.u, &self.v) } else { (&self.v, &self.u) };
             let (r, t, phi) = (&self.rho, &self.temp, &self.phi);
-            let (cold, pull) = (self.cold, &self.pull);
+            let (cold, pull, oil) = (self.cold, &self.pull, self.oil.as_deref());
             for b in 0..n {
                 for a in 0..=n {
                     // The face between cell `l` and cell `q = l + s`.
@@ -247,6 +252,10 @@ impl Fluid {
                         hll(rl * (ul * ul + tl), rr * (ur * ur + tr), rl * ul, rr * ur);
                     let mut ft = fm * if fm > 0.0 { vl } else { vr };
                     // Viscous stress at the face.
+                    let nu = match oil {
+                        Some(c) => self.p.nu0 / (1.0 + 0.5 * (c[l] + c[q])),
+                        None => nu,
+                    };
                     let mu = nu * 0.5 * (r[l] + r[q]);
                     let dn = |f: &[f64]| (f[q] - f[l]) * h;
                     let dt_ = |f: &[f64]| (f[l + o] + f[q + o] - f[l - o] - f[q - o]) * 0.25 * h;
@@ -285,12 +294,20 @@ impl Fluid {
         self.d = d;
     }
 
-    /// One step no longer than `limit`. Returns its length.
-    pub fn step(&mut self, limit: f64) -> f64 {
+    /// The longest stable step from the present state.
+    pub fn longest(&mut self) -> f64 {
         let fastest = self.primitives();
         let heat = if self.cold { 0.0 } else { self.p.kappa };
-        let nu = self.lubricated(self.p.nu0).max(heat).max(1e-9);
-        let dt = (0.45 * self.dx / fastest).min(0.15 * self.dx * self.dx / nu).min(limit);
+        let nu = match &self.oil {
+            Some(c) => self.p.nu0 / (1.0 + c.iter().copied().fold(f64::INFINITY, f64::min)),
+            None => self.lubricated(self.p.nu0),
+        };
+        (0.45 * self.dx / fastest).min(0.15 * self.dx * self.dx / nu.max(heat).max(1e-9))
+    }
+
+    /// One step no longer than `limit`. Returns its length.
+    pub fn step(&mut self, limit: f64) -> f64 {
+        let dt = self.longest().min(limit);
         let old = [self.rho.clone(), self.mx.clone(), self.my.clone(), self.temp.clone()];
         for stage in 0..2 {
             if stage == 1 {
@@ -309,9 +326,17 @@ impl Fluid {
                 }
             }
         }
-        let keep = (-self.lubricated(self.p.gamma0) * dt).exp();
-        self.mx.iter_mut().for_each(|m| *m *= keep);
-        self.my.iter_mut().for_each(|m| *m *= keep);
+        if let Some(c) = &self.oil {
+            for (k, c) in c.iter().enumerate() {
+                let keep = (-self.p.gamma0 * dt / (1.0 + c)).exp();
+                self.mx[k] *= keep;
+                self.my[k] *= keep;
+            }
+        } else {
+            let keep = (-self.lubricated(self.p.gamma0) * dt).exp();
+            self.mx.iter_mut().for_each(|m| *m *= keep);
+            self.my.iter_mut().for_each(|m| *m *= keep);
+        }
         self.t += dt;
         dt
     }

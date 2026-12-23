@@ -6,7 +6,10 @@ is a depression that pulls it in.
 **The model.** [`rust/capitalfluid`](docs/capital-fluid-model.md) builds the idea directly: a 2D
 Navier-Stokes fluid where the fluid is capital, companies are depressions and hot spots, and credit
 is a lubricant that adds no capital. It shows what the idea implies, in arbitrary units. It is not
-fitted to data.
+fitted to data. In its [second version](docs/company-reactions-design.md), companies can overheat, catch
+fire and fail, credit is a real second fluid, and chances close if money comes too late. There, more
+credit means more fires, single fires could not be predicted well enough, and a little credit pays only
+when chances are short.
 
 **The tests.** The rest of the project tests, at three scales, whether capital really flows like a
 fluid into higher-return "depressions":
@@ -39,6 +42,8 @@ Three rules hold everywhere in the code and the documents:
 | Read | For |
 |---|---|
 | [Blog post](https://lycoriolis.github.io/posts/econostockes-fluid-economy/) | chronological narrative write-up and interactive figures on *The Wired* |
+| [docs/capital-fluid-model.md](docs/capital-fluid-model.md) | the fluid simulator: model, predictions and results |
+| [docs/company-reactions-design.md](docs/company-reactions-design.md) | its second version: fires, warning signs, prevention, and what credit is good for |
 | [docs/writeup.md](docs/writeup.md) | the Stage 8 synthesis report: thesis, model, results, what failed, what is left |
 | [docs/foundation.md](docs/foundation.md) | the thesis, the definitions and the literature map |
 | [docs/roadmap.md](docs/roadmap.md) | the plan, where each stage stands and what has been learned |
@@ -52,7 +57,7 @@ Three rules hold everywhere in the code and the documents:
 |---|---|
 | `src/econostockes/` | the model: `economy.py` and its `_economy_*.py` parts, banks, money, firms, measures; `discovery/` (stage 18, Z.1 role discovery) and `companies/` (stage 19, SEC company test) |
 | `rust/fluidnet/` | the batched network simulator and the synthetic company-panel generator, bound to Python with PyO3 and maturin (see its README) |
-| `rust/capitalfluid/` | the capital-fluid simulator and its experiments ([model, predictions and results](docs/capital-fluid-model.md)); figures exported by `experiments/fluid/` |
+| `rust/capitalfluid/` | the capital-fluid simulator and its experiments ([model, predictions and results](docs/capital-fluid-model.md), [second version](docs/company-reactions-design.md)); figures exported by `experiments/fluid/` |
 | `experiments/` | one module per results document, in four blocks: `wealth/`, `economy/`, `money/`, `transport/`; `common.py` holds what they share, and the `trace_*` scripts of documents 12 to 17 sit beside their experiments |
 | `tests/` | the test suite in four areas (`model/`, `measures/`, `money/`, `experiments/`), including values pinned from the experiments; `test_golden.py` and `golden/` pin the exactness fingerprints |
 | `tools/` | `golden.py`, the exactness harness: `python -m tools.golden {fingerprints,experiments,traces} {record,check}` |

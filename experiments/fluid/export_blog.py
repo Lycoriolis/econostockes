@@ -16,7 +16,7 @@ RESULTS = pathlib.Path("results/fluid")
 LEVELS = 14                      # dot sizes, as in the blog's _plugins/wired_flow_figures.rb
 CREDIT = [(0, "No credit", "paper2"), (3, "Some credit", "signal"),
           (30, "Lots of credit", "alarm")]
-WHO = {"x": 0.40, "y": 0.55, "r": 0.14}
+WHO = {"x": 0.40, "y": 0.55, "r": 0.14, "tone": "paper2"}
 
 
 def load(name):
@@ -68,19 +68,21 @@ def one(summary):
     dip = {"id": "econostockes-dip", "type": "flow_map", "cells": 32, "default_index": 3,
            "table_header": "Moment",
            "panels": [{"label": f"time {s}", "dots": dots(alone["frames"][2 * s]), "rings": [WHO],
-                       "readout": [{"label": "capital around the company", "tone": "signal",
+                       "readout": [{"label": "money around the company", "tone": "signal",
                                     "value": f"{grown(s):+.0f}%" if s else "as everywhere else"}]}
                       for s in (0, 2, 6, 30)]}
     flows = [next(q for q in runs if q["credit"] == c and q["frames"]) for c, _, _ in CREDIT]
     start = 8                    # frame at time 4
+    note = lambda c, k: f"{share[c][2 * k]:.0f}% arrived"  # noqa: E731
     flow = {"id": "econostockes-flow", "type": "flow_map", "cells": 32, "default_index": 1,
             "table_header": "Economy (time 4)",
-            "panels": [{"label": name, "dots": dots(q["frames"][start]),
+            "panels": [{"label": name, "note": note(c, start), "dots": dots(q["frames"][start]),
                         "rings": [WHO],
                         "readout": [{"label": "arrived at time 4",
-                                     "value": f"{share[c][16]:.0f}%", "tone": tone}]}
-                       for (c, name, tone), q in zip(CREDIT, flows)]}
+                                     "value": f"{share[c][16]:.0f}%", "tone": "signal"}]}
+                       for (c, name, _), q in zip(CREDIT, flows)]}
     replay = {"cells": 32, "levels": LEVELS, "dt": 0.5, "start": start,
+              "notes": [[note(c, k) for k in range(81)] for c, _, _ in CREDIT],
               "panels": [[dots(m) for m in q["frames"][:81]] for q in flows]}
     return {"econostockes-dip": dip, "econostockes-heat": heat, "econostockes-flow": flow}, {"flow-credit": replay}
 
@@ -96,18 +98,23 @@ def sweep(summary):
                         for g, v in by.items()}
     summary["grid"] = load("grid")
     main = by[2.0]
-    top = max(q["settle"] for q in main)
-    step = 20 if top <= 100 else 50
+    took = {q["credit"]: q["settle"] for q in main}
+    best = min(took, key=took.get)
     xs = [q["credit"] for q in main]
     return {"econostockes-sweet": {
         "id": "econostockes-sweet", "type": "curves", "x_log": True, "x": xs,
         "x_ticks": [0, 1, 3, 10, 30, 100], "x_digits": 1, "stop_prefix": "Credit ",
         "x_label": "amount of credit (0 = none)", "x_header": "Credit",
-        "y_label": "time for capital to settle", "digits": 1,
-        "y_domain": [0, (int(top / step) + 1) * step],
-        "y_ticks": list(range(0, (int(top / step) + 1) * step + 1, step)),
-        "default_index": min(range(len(main)), key=lambda i: main[i]["settle"]),
-        "label_width": 40, "series": [
+        "y_label": "time for money to settle", "digits": 1,
+        "y_log": True, "y_domain": [2, 250], "y_ticks": [3, 10, 30, 100],
+        "default_index": xs.index(best), "label_width": 40,
+        "notes": [
+            {"x": xs[0], "y": took[xs[0]], "offset": [2, -16], "tone": "paper2",
+             "label": f"no credit: {took[xs[0]]:.0f}"},
+            {"x": best, "y": took[best], "offset": [0, 18], "anchor": "middle", "tone": "signal",
+             "label": f"sweet spot: {took[best]:.0f}", "dot": True},
+            {"x": xs[-1], "y": took[xs[-1]], "offset": [-12, -6], "anchor": "end",
+             "tone": "paper2", "label": f"far too much: {took[xs[-1]]:.0f}"}], "series": [
             {"label": "", "short_label": "settles after", "tone": "signal", "points": True,
              "values": r([q["settle"] for q in main], 2)}]}}, {}
 
@@ -248,10 +255,11 @@ def versus(summary):
         "y_domain": [-75, 100], "y_ticks": [-50, 0, 50, 100],
         "series": [
             {"label": "my fluid, lots of credit", "short_label": "fluid, lots of credit",
-             "tone": "alarm", "values": r(fluid[30], 1), "label_dy": -24},
-            {"label": "agent economy", "tone": "signal", "values": joined, "label_dy": 0},
+             "tone": "muted", "dashed": True, "values": r(fluid[30], 1),
+             "label_at": [4.1, -62]},
+            {"label": "agent economy", "tone": "signal", "values": joined, "label_dy": 9},
             {"label": "my fluid, no credit", "short_label": "fluid, no credit",
-             "tone": "paper2", "values": r(fluid[0], 1), "label_dy": 22}]}}, {}
+             "tone": "paper2", "values": r(fluid[0], 1), "label_dy": -9}]}}, {}
 
 
 def main():
