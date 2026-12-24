@@ -34,6 +34,12 @@ pub struct Rules {
     pub window: f64,
     /// Enough money: this share of what was missing when the news came.
     pub enough: f64,
+    /// When true, steady-state lending targets the Boltzmann profile exp(-phi) (same global
+    /// average `credit`) so calm depressions do not pump real money via interphase drag.
+    pub equilibrium_lending: bool,
+    /// When true, only real money rushing in creates hype (credit acts strictly as lubricant/drag,
+    /// never as hype fuel).
+    pub money_only_hype: bool,
 }
 
 impl Default for Rules {
@@ -57,6 +63,8 @@ impl Default for Rules {
             memory: 10.0,
             window: 0.0,
             enough: 0.5,
+            equilibrium_lending: false,
+            money_only_hype: false,
         }
     }
 }
@@ -118,6 +126,8 @@ pub struct TwoFluids {
     offers: Vec<Option<Offer>>,
     /// How strongly lenders hold back at each place, from 0 to 1.
     caution: Vec<f64>,
+    /// Equilibrium target density for credit when `equilibrium_lending` is enabled.
+    credit_eq: Vec<f64>,
 }
 
 impl TwoFluids {
@@ -137,6 +147,7 @@ impl TwoFluids {
         }
         let firms = vec![Firm::default(); companies.len()];
         let caution = vec![0.0; money.rho.len()];
+        let credit_eq = vec![r.credit; money.rho.len()];
         let offers = vec![None; companies.len()];
         let mut s = TwoFluids {
             r,
@@ -149,11 +160,24 @@ impl TwoFluids {
             chances: vec![],
             offers,
             caution,
+            credit_eq,
         };
+        s.refresh_credit_eq();
         for i in 0..s.firms.len() {
             s.settle_in(i);
         }
         s
+    }
+
+    fn refresh_credit_eq(&mut self) {
+        if let Some(c) = &self.credit {
+            let z = c.sum(|s, k| (-s.phi[k]).exp());
+            let scale = self.r.credit * c.p.len * c.p.len / z;
+            for (dst, &phi) in self.credit_eq.iter_mut().zip(&c.phi) {
+                *dst = scale * (-phi).exp();
+            }
+            mirror(&mut self.credit_eq, c.p.n, c.w, 1.0, 1.0);
+        }
     }
 
     /// (Re)start company `i` where `companies[i]` now is.
@@ -179,7 +203,11 @@ impl TwoFluids {
             ..Firm::default()
         };
         self.look(i);
-        self.firms[i].volume = self.firms[i].money + self.firms[i].credit;
+        self.firms[i].volume = if self.r.money_only_hype {
+            self.firms[i].money
+        } else {
+            self.firms[i].money + self.firms[i].credit
+        };
         self.firms[i].usual = self.firms[i].money;
     }
 
@@ -193,6 +221,7 @@ impl TwoFluids {
         if let Some(c) = &mut self.credit {
             c.set_companies(&alive);
         }
+        self.refresh_credit_eq();
     }
 
     /// Depth company `i` has for sure: an open offer does not count yet.
@@ -258,16 +287,17 @@ impl TwoFluids {
         f.cells.iter().map(|&(k, g)| g * map[k]).sum::<f64>() / f.weight
     }
 
-    pub fn step(&mut self, limit: f64) -> f64 {
-        let mut dt = limit;
+    fn sync_fields(&mut self) {
+        mirror(&mut self.money.temp, self.money.p.n, self.money.w, 1.0, 1.0);
         if let Some(c) = &mut self.credit {
-            dt = dt.min(c.longest());
+            mirror(&mut c.rho, c.p.n, c.w, 1.0, 1.0);
+            c.temp.copy_from_slice(&self.money.temp);
             self.money.oil = Some(c.rho.clone());
         }
-        let dt = self.money.step(dt);
+    }
+
+    fn push_and_lend(&mut self, dt: f64) {
         if let Some(c) = &mut self.credit {
-            let done = c.step(dt);
-            debug_assert!((done - dt).abs() < 1e-15);
             push(&mut self.money, c, self.r.drag, dt);
             self.caution.fill(0.0);
             for f in self.firms.iter().filter(|f| {
@@ -277,18 +307,33 @@ impl TwoFluids {
                     self.caution[k] = self.caution[k].max(g);
                 }
             }
-            lend(c, &self.money.temp, &self.caution, &self.r, dt);
+            lend(c, &self.money.temp, &self.caution, &self.credit_eq, &self.r, dt);
         }
+        self.sync_fields();
+    }
+
+    pub fn step(&mut self, limit: f64) -> f64 {
+        self.sync_fields();
+        let mut dt = limit.min(self.money.longest());
+        if let Some(c) = &mut self.credit {
+            dt = dt.min(c.longest());
+        }
+        // Second-order Strang splitting for interphase drag & lending around fluid transport.
+        // Reaction runs once per balanced step so (volume - f.volume).max(0) does not rectify
+        // mid-step transport/lending split offsets into spurious hype.
+        self.push_and_lend(0.5 * dt);
+        self.money.step_with_dt(dt);
+        if let Some(c) = &mut self.credit {
+            c.step_with_dt(dt);
+        }
+        self.sync_fields();
+        self.push_and_lend(0.5 * dt);
         for i in 0..self.firms.len() {
             if self.firms[i].alive {
                 self.react(i, dt);
             }
         }
-        if let Some(c) = &mut self.credit {
-            mirror(&mut self.money.temp, c.p.n, c.w, 1.0, 1.0);
-            c.temp.copy_from_slice(&self.money.temp);
-            mirror(&mut c.rho, c.p.n, c.w, 1.0, 1.0);
-        }
+        self.sync_fields();
         self.settle_offers();
         if self.firms.iter().zip(&self.companies).any(|(f, c)| !f.alive && c.depth != 0.0) {
             for (f, c) in self.firms.iter().zip(&mut self.companies) {
@@ -312,12 +357,12 @@ impl TwoFluids {
         self.look(i);
         let (r, t, c) = (self.r, self.money.t, self.companies[i]);
         let f = &mut self.firms[i];
-        let volume = f.money + f.credit;
+        let volume = if r.money_only_hype { f.money } else { f.money + f.credit };
         f.hype = f.hype * (-dt / r.fade_time).exp() + r.hype * (volume - f.volume).max(0.0);
         f.volume = volume;
-        let (mut left, mut hot, before) = (dt, f.temp, f.hype);
+        let (mut left, mut hot, before) = (dt, f.temp.max(1e-6), f.hype);
         while left > 0.0 && f.hype > 1e-12 {
-            let rate = r.burn * (r.e * (1.0 - 1.0 / hot)).min(12.0).exp();
+            let rate = r.burn * (r.e * (1.0 - 1.0 / hot.max(1e-6))).min(12.0).exp();
             let d = left.min(0.05 / rate).min(0.02 / (r.heat * f.hype * rate));
             let burnt = f.hype * (1.0 - (-rate * d).exp());
             f.hype -= burnt;
@@ -344,29 +389,38 @@ impl TwoFluids {
     }
 }
 
-/// Equal and opposite push between the two fluids, solved exactly over the step.
+/// Equal and opposite push between the two fluids, solved exactly over the step on interior cells.
 fn push(a: &mut Fluid, b: &mut Fluid, drag: f64, dt: f64) {
-    for k in 0..a.rho.len() {
-        let (p, q) = (a.rho[k], b.rho[k]);
-        let keep = (-drag * (p + q) * dt).exp();
-        for (m, n) in [(&mut a.mx[k], &mut b.mx[k]), (&mut a.my[k], &mut b.my[k])] {
-            let both = *m + *n;
-            let mean = both / (p + q);
-            *m = p * (mean + (*m / p - mean) * keep);
-            *n = both - *m;
+    let n = a.p.n;
+    for j in 0..n {
+        for i in 0..n {
+            let k = a.at(i, j);
+            let (p, q) = (a.rho[k], b.rho[k]);
+            let keep = (-drag * (p + q) * dt).exp();
+            for (m, n_mom) in [(&mut a.mx[k], &mut b.mx[k]), (&mut a.my[k], &mut b.my[k])] {
+                let both = *m + *n_mom;
+                let mean = both / (p + q);
+                *m = p * (mean + (*m / p - mean) * keep);
+                *n_mom = both - *m;
+            }
         }
     }
 }
 
 /// Lending pours credit in, repayment drains it. Where it is hot, lending stops and credit is called.
-fn lend(c: &mut Fluid, temp: &[f64], caution: &[f64], r: &Rules, dt: f64) {
-    for k in 0..c.rho.len() {
-        let fear = if r.freeze { 1.0 / (1.0 + ((HOT - temp[k]) / 0.05).exp()) } else { 0.0 };
-        let rate = 1.0 / r.repay_time + fear / r.call_time + caution[k] / r.warn_time;
-        let keep = (-rate * dt).exp();
-        c.rho[k] = c.rho[k] * keep
-            + r.credit * (1.0 - fear) * (1.0 - caution[k]) / r.repay_time * (1.0 - keep) / rate;
-        c.mx[k] *= keep;
-        c.my[k] *= keep;
+fn lend(c: &mut Fluid, temp: &[f64], caution: &[f64], eq: &[f64], r: &Rules, dt: f64) {
+    let n = c.p.n;
+    for j in 0..n {
+        for i in 0..n {
+            let k = c.at(i, j);
+            let fear = if r.freeze { 1.0 / (1.0 + ((HOT - temp[k]) / 0.05).exp()) } else { 0.0 };
+            let rate = 1.0 / r.repay_time + fear / r.call_time + caution[k] / r.warn_time;
+            let keep = (-rate * dt).exp();
+            let tgt = if r.equilibrium_lending { eq[k] } else { r.credit };
+            c.rho[k] = c.rho[k] * keep
+                + tgt * (1.0 - fear) * (1.0 - caution[k]) / r.repay_time * (1.0 - keep) / rate;
+            c.mx[k] *= keep;
+            c.my[k] *= keep;
+        }
     }
 }

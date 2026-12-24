@@ -1,0 +1,90 @@
+{
+ "2": {
+  "prevention": {
+   "credit_present": 1.2058567999999998,
+   "on_fire": 0.07288333333333333,
+   "delivered": 0.22925363468551266,
+   "misplaced": 0.054931111,
+   "failures": 0.6
+  },
+  "less_credit": {
+   "on_fire": 0.24611686433798735,
+   "delivered": -0.06534758358196714,
+   "misplaced": 0.06397079645593864,
+   "failures": 4.933097478612026
+  },
+  "no_prevention": {
+   "credit_present": 1.2113533999999997,
+   "on_fire": 0.24954166666666663,
+   "delivered": -0.06976924309227778,
+   "misplaced": 0.064268108,
+   "failures": 5.0
+  },
+  "clamped_seeds": 0,
+  "prevention_minus_less_credit": {
+   "on_fire": [
+    -0.1732,
+    0.0072
+   ],
+   "delivered": [
+    0.2946,
+    0.0095
+   ],
+   "misplaced": [
+    -0.009,
+    0.0011
+   ],
+   "failures": [
+    -4.3331,
+    1.2264
+   ]
+  },
+  "halves_fire": true,
+  "delivers_no_less": true,
+  "misplaces_no_more": true
+ },
+ "4": {
+  "prevention": {
+   "credit_present": 1.8880323999999997,
+   "on_fire": 0.3503916666666667,
+   "delivered": 0.17334284056268462,
+   "misplaced": 0.06805014300000001,
+   "failures": 0.0
+  },
+  "less_credit": {
+   "on_fire": 0.4269111816566914,
+   "delivered": -0.05819665321874912,
+   "misplaced": 0.081269965070662,
+   "failures": 9.455180611464908
+  },
+  "no_prevention": {
+   "credit_present": 1.8434403,
+   "on_fire": 0.4193083333333333,
+   "delivered": -0.061482103452040325,
+   "misplaced": 0.079578344,
+   "failures": 9.2
+  },
+  "clamped_seeds": 0,
+  "prevention_minus_less_credit": {
+   "on_fire": [
+    -0.0765,
+    0.0023
+   ],
+   "delivered": [
+    0.2315,
+    0.0081
+   ],
+   "misplaced": [
+    -0.0132,
+    0.0014
+   ],
+   "failures": [
+    -9.4552,
+    0.9429
+   ]
+  },
+  "halves_fire": false,
+  "delivers_no_less": true,
+  "misplaces_no_more": true
+ }
+}

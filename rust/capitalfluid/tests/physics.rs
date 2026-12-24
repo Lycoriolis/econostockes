@@ -93,3 +93,57 @@ fn credit_adds_no_capital() {
     assert!((none.0 - some.0).abs() < 1e-9);
     assert!((none.1 / some.1 - 1.0).abs() < 1e-3, "{none:?} {some:?}");
 }
+
+/// With no potential and no cooling/conduction, a stationary hot spot at uniform pressure rho*T = 1
+/// must stay put (HLLC preserves stationary contacts; plain HLL diffuses them away).
+#[test]
+fn non_isothermal_pressure_balance_stays_put() {
+    let mut f = Fluid::new(Params { gamma0: 0.0, nu0: 0.0, kappa: 0.0, tau: 1e12, n: 48,
+        ..Params::default() });
+    // Activate non-isothermal path with zero depression.
+    f.set_companies(&[Company { x: 5.0, y: 5.0, depth: 0.0, heat: 2.0, size: 0.8 }]);
+    for j in 0..48 {
+        for i in 0..48 {
+            let k = f.at(i, j);
+            let r2 = (f.pos(i) - 5.0).powi(2) + (f.pos(j) - 5.0).powi(2);
+            let t = 1.0 + 2.0 * (-r2 / (2.0 * 0.8 * 0.8)).exp();
+            f.temp[k] = t;
+            f.rho[k] = 1.0 / t;
+        }
+    }
+    let before = f.rho.clone();
+    f.run_to(2.0);
+    let max_drho = (0..48)
+        .flat_map(|j| (0..48).map(move |i| (i, j)))
+        .map(|(i, j)| (f.rho[f.at(i, j)] - before[f.at(i, j)]).abs())
+        .fold(0.0, f64::max);
+    assert!(f.agitation() < 1e-11, "agitation {}", f.agitation());
+    assert!(max_drho < 1e-11, "max_drho {max_drho}");
+}
+
+/// Combined depression + temperature gradient: refining the grid reduces hydrostatic error at O(dx^2).
+#[test]
+fn non_isothermal_hydrostatic_error_is_second_order() {
+    let drift = |n: usize| {
+        let mut f = Fluid::new(Params { gamma0: 0.0, nu0: 0.0, kappa: 0.0, tau: 1e12, n,
+            ..Params::default() });
+        f.set_companies(&[Company { x: 5.0, y: 5.0, depth: 1.0, heat: 1.5, size: 1.0 }]);
+        // Exact solution of grad(p) = -(p/T) grad(phi) when T(phi) = 1 - a*phi:
+        // d(ln p)/dphi = -1 / (1 - a*phi)  =>  p(phi) = (1 - a*phi)^(1/a), rho = p / T.
+        let a = 1.5;
+        for j in 0..n {
+            for i in 0..n {
+                let k = f.at(i, j);
+                let phi = f.phi[k];
+                let t = 1.0 - a * phi;
+                let p = t.powf(1.0 / a);
+                f.temp[k] = t;
+                f.rho[k] = p / t;
+            }
+        }
+        f.run_to(0.2);
+        f.agitation()
+    };
+    let (e1, e2) = (drift(32), drift(64));
+    assert!(e2 < 0.30 * e1, "expected ~4x error drop from 32->64, got e32={e1} e64={e2}");
+}

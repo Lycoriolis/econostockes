@@ -137,3 +137,41 @@ fn news_replaces_an_open_offer() {
     s.news(&[(0, 0.4)]);
     assert_eq!(s.solid(0), 0.4);
 }
+
+/// Equilibrium-aligned lending eliminates the steady-state interphase-drag money pump.
+#[test]
+fn equilibrium_lending_does_not_pump_calm_money() {
+    let calm_money = |credit, eq| {
+        let r = Rules { credit, equilibrium_lending: eq, ..Rules::default() };
+        let mut s = TwoFluids::new(SMALL, r, vec![dip(1.0)]);
+        s.run_to(40.0);
+        s.firms[0].money
+    };
+    let none = calm_money(0.0, true);
+    let pumped = calm_money(8.0, false);
+    let clean = calm_money(8.0, true);
+    assert!(pumped > 1.25 * none, "expected flat-lending pump, got {pumped} vs {none}");
+    assert!((clean / none - 1.0).abs() < 1e-3, "expected no pump, got {clean} vs {none}");
+}
+
+/// With money_only_hype enabled, credit flowing in creates zero hype when real money does not rise.
+#[test]
+fn money_only_hype_ignores_credit_volume() {
+    let run = |money_only| {
+        let r = Rules {
+            credit: 4.0,
+            equilibrium_lending: true,
+            money_only_hype: money_only,
+            burn: 0.0,
+            ..Rules::default()
+        };
+        let mut s = TwoFluids::new(SMALL, r, vec![dip(1.0)]);
+        s.companies[0].depth = 1.5;
+        s.apply();
+        s.run_to(1.5);
+        s.firms[0].hype
+    };
+    let both = run(false);
+    let money_only = run(true);
+    assert!(money_only > 0.0 && money_only < 0.4 * both, "{money_only} vs {both}");
+}

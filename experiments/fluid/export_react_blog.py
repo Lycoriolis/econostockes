@@ -100,7 +100,8 @@ def tinder():
 
 
 def prevention():
-    got = load("prevention_tested")
+    audit = RESULTS / "prevention_audit.json"
+    got = json.loads(audit.read_text()) if audit.exists() else load("prevention_tested")
     rows = []
     for c in ("2", "4"):
         for name, key, tone in (("lenders wait for the fire", "less_credit", "alarm"),

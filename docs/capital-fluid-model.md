@@ -85,8 +85,9 @@ Every number is in `results/fluid/summary.json`, written by `experiments/fluid/e
 P6 started from credit 10, already past the best amount, so removing it mostly stopped the
 sloshing. The model has no bills and no bankruptcy, so it cannot show the usual harm of a crunch.
 
-Checks: capital conserved to 1e-14; the six tests in `rust/capitalfluid/tests/physics.rs` pass;
-settling times agree within 0.1 at 48, 72 and 96 cells a side.
+Checks: capital conserved to 1e-14; the physics tests in `rust/capitalfluid/tests/physics.rs` pass
+(8 tests after the 2026-12-24 upgrade from HLL to HLLC + non-isothermal hydrostatic pressure
+reconstruction); settling times agree within 0.1 at 48, 72 and 96 cells a side.
 
 ### Against the agent economy
 

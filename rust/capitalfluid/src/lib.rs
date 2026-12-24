@@ -1,7 +1,8 @@
 //! Capital as a compressible fluid in a closed square box (docs/capital-fluid-model.md).
 //!
-//! Finite volumes, MUSCL + HLL, SSP-RK2. The pressure and the pull of the depressions are balanced
-//! exactly at rest (hydrostatic reconstruction), so a settled economy stays settled. Capital only
+//! Finite volumes, MUSCL + HLLC, SSP-RK2. The pressure and the pull of the depressions are balanced
+//! exactly at rest (hydrostatic reconstruction), for both isothermal Boltzmann equilibrium and
+//! non-isothermal stationary pressure balance, so a settled economy stays settled. Capital only
 //! moves through cell faces, so the total is conserved to rounding.
 
 pub mod react;
@@ -57,6 +58,7 @@ pub struct Fluid {
     pull: Vec<f64>,
     u: Vec<f64>,
     v: Vec<f64>,
+    pres: Vec<f64>,
     d: [Vec<f64>; 4],
 }
 
@@ -87,6 +89,7 @@ impl Fluid {
             pull: vec![1.0; w * w],
             u: z(),
             v: z(),
+            pres: vec![1.0; w * w],
             d: [z(), z(), z(), z()],
         }
     }
@@ -192,6 +195,9 @@ impl Fluid {
         mirror(&mut self.temp, n, w, 1.0, 1.0);
         mirror(&mut self.u, n, w, -1.0, 1.0);
         mirror(&mut self.v, n, w, 1.0, -1.0);
+        for k in 0..w * w {
+            self.pres[k] = self.rho[k] * self.temp[k];
+        }
         fastest
     }
 
@@ -205,7 +211,7 @@ impl Fluid {
         for dir in 0..2 {
             let (s, o) = if dir == 0 { (1, w) } else { (w, 1) };
             let (un, ut) = if dir == 0 { (&self.u, &self.v) } else { (&self.v, &self.u) };
-            let (r, t, phi) = (&self.rho, &self.temp, &self.phi);
+            let (r, t, p, phi) = (&self.rho, &self.temp, &self.pres, &self.phi);
             let (cold, pull, oil) = (self.cold, &self.pull, self.oil.as_deref());
             for b in 0..n {
                 for a in 0..=n {
@@ -213,25 +219,28 @@ impl Fluid {
                     let q = if dir == 0 { (b + G) * w + a + G } else { (a + G) * w + b + G };
                     let l = q - s;
                     let face = 0.5 * (phi[l] + phi[q]);
-                    // Density at the face, corrected for the pull between centre and face.
+                    // Face hydrostatic factor using midpoint temperature so el * eq == 1 and
+                    // grad(p) = -(p/T) grad(phi) stays second-order well-balanced when T varies.
                     let (el, eq) = if cold {
                         let e = (pull[l] / pull[q]).sqrt();
                         (e, 1.0 / e)
                     } else {
-                        (((phi[l] - face) / t[l]).exp(), ((phi[q] - face) / t[q]).exp())
+                        let tf = 0.5 * (t[l] + t[q]);
+                        let e = ((phi[l] - face) / tf).exp();
+                        (e, 1.0 / e)
                     };
-                    // Slopes of what is left after removing the resting profile seen by the cell.
-                    let rest = |k: usize, m: usize| {
-                        r[m] * if cold {
+                    // Reconstruct pressure relative to local hydrostatic balance, then derive rho = p / T.
+                    let rest_p = |k: usize, m: usize| {
+                        p[m] * if cold {
                             pull[m] / pull[k]
                         } else {
-                            ((phi[m] - phi[k]) / t[k]).exp()
+                            ((phi[m] - phi[k]) / (0.5 * (t[k] + t[m]))).exp()
                         }
                     };
-                    let sl = slope(r[l] - rest(l, l - s), rest(l, q) - r[l]);
-                    let sq = slope(r[q] - rest(q, l), rest(q, q + s) - r[q]);
-                    let rl = (r[l] + 0.5 * sl) * el;
-                    let rr = (r[q] - 0.5 * sq) * eq;
+                    let sl = slope(p[l] - rest_p(l, l - s), rest_p(l, q) - p[l]);
+                    let sq = slope(p[q] - rest_p(q, l), rest_p(q, q + s) - p[q]);
+                    let pl_f = ((p[l] + 0.5 * sl) * el).max(1e-12);
+                    let pr_f = ((p[q] - 0.5 * sq) * eq).max(1e-12);
                     let rec = |f: &[f64]| {
                         (
                             f[l] + 0.5 * slope(f[l] - f[l - s], f[q] - f[l]),
@@ -239,18 +248,60 @@ impl Fluid {
                         )
                     };
                     let ((ul, ur), (vl, vr)) = (rec(un), rec(ut));
-                    let (tl, tr) = if cold { (1.0, 1.0) } else { rec(t) };
-                    let (cl, cr) = if cold { (1.0, 1.0) } else { (tl.sqrt(), tr.sqrt()) };
-                    let lo = (ul - cl).min(ur - cr).min(0.0);
-                    let hi = (ul + cl).max(ur + cr).max(0.0);
-                    let hll = |fl: f64, fr: f64, ql: f64, qr: f64| {
-                        (hi * fl - lo * fr + lo * hi * (qr - ql)) / (hi - lo)
+                    let (tl, tr) = if cold {
+                        (1.0, 1.0)
+                    } else {
+                        let (a, b) = rec(t);
+                        (a.max(1e-6), b.max(1e-6))
                     };
+                    let (rl, rr) = (pl_f / tl, pr_f / tr);
+                    let (cl, cr) = if cold { (1.0, 1.0) } else { (tl.sqrt(), tr.sqrt()) };
+                    let sl_w = (ul - cl).min(ur - cr);
+                    let sr_w = (ul + cl).max(ur + cr);
                     let wall = a == 0 || a == n;
-                    let fm = if wall { 0.0 } else { hll(rl * ul, rr * ur, rl, rr) };
-                    let mut fn_ =
-                        hll(rl * (ul * ul + tl), rr * (ur * ur + tr), rl * ul, rr * ur);
-                    let mut ft = fm * if fm > 0.0 { vl } else { vr };
+                    // HLLC flux: preserves stationary contacts (u = 0, p = const, varying T/rho).
+                    let (mut fm, mut fn_, mut ft) = if sl_w >= 0.0 {
+                        (rl * ul, rl * ul * ul + pl_f, rl * ul * vl)
+                    } else if sr_w <= 0.0 {
+                        (rr * ur, rr * ur * ur + pr_f, rr * ur * vr)
+                    } else {
+                        let dl = rl * (sl_w - ul);
+                        let dr = rr * (sr_w - ur);
+                        let s_star = (pr_f - pl_f + dl * ul - dr * ur) / (dl - dr);
+                        if s_star > sl_w && s_star < sr_w {
+                            let p_star = 0.5
+                                * (pl_f + dl * (s_star - ul) + pr_f + dr * (s_star - ur));
+                            if s_star >= 0.0 {
+                                let r_star = dl / (sl_w - s_star);
+                                (
+                                    r_star * s_star,
+                                    r_star * s_star * s_star + p_star,
+                                    r_star * s_star * vl,
+                                )
+                            } else {
+                                let r_star = dr / (sr_w - s_star);
+                                (
+                                    r_star * s_star,
+                                    r_star * s_star * s_star + p_star,
+                                    r_star * s_star * vr,
+                                )
+                            }
+                        } else {
+                            let lo = sl_w.min(0.0);
+                            let hi = sr_w.max(0.0);
+                            let hll = |fl: f64, fr: f64, ql: f64, qr: f64| {
+                                (hi * fl - lo * fr + lo * hi * (qr - ql)) / (hi - lo)
+                            };
+                            let m_f = hll(rl * ul, rr * ur, rl, rr);
+                            let n_f =
+                                hll(rl * ul * ul + pl_f, rr * ur * ur + pr_f, rl * ul, rr * ur);
+                            (m_f, n_f, m_f * if m_f > 0.0 { vl } else { vr })
+                        }
+                    };
+                    if wall {
+                        fm = 0.0;
+                        ft = 0.0;
+                    }
                     // Viscous stress at the face.
                     let nu = match oil {
                         Some(c) => self.p.nu0 / (1.0 + 0.5 * (c[l] + c[q])),
@@ -263,7 +314,7 @@ impl Fluid {
                     ft -= mu * (dn(ut) + dt_(un));
                     let (kn, kt) = if dir == 0 { (1, 2) } else { (2, 1) };
                     // The pull, written as the pressure the resting profile would have at the face.
-                    let (pl, pq) = (r[l] * t[l] * el, r[q] * t[q] * eq);
+                    let (pl, pq) = (p[l] * el, p[q] * eq);
                     if a > 0 {
                         d[0][l] -= fm * h;
                         d[kn][l] += (pl - fn_) * h;
@@ -305,14 +356,11 @@ impl Fluid {
         (0.45 * self.dx / fastest).min(0.15 * self.dx * self.dx / nu.max(heat).max(1e-9))
     }
 
-    /// One step no longer than `limit`. Returns its length.
-    pub fn step(&mut self, limit: f64) -> f64 {
-        let dt = self.longest().min(limit);
+    /// Advance by an exact step `dt` (caller must ensure `dt <= self.longest()`).
+    pub(crate) fn step_with_dt(&mut self, dt: f64) {
         let old = [self.rho.clone(), self.mx.clone(), self.my.clone(), self.temp.clone()];
         for stage in 0..2 {
-            if stage == 1 {
-                self.primitives();
-            }
+            self.primitives();
             self.rates();
             for (f, field) in
                 [&mut self.rho, &mut self.mx, &mut self.my, &mut self.temp].into_iter().enumerate()
@@ -327,17 +375,28 @@ impl Fluid {
             }
         }
         if let Some(c) = &self.oil {
-            for (k, c) in c.iter().enumerate() {
-                let keep = (-self.p.gamma0 * dt / (1.0 + c)).exp();
-                self.mx[k] *= keep;
-                self.my[k] *= keep;
+            for j in 0..self.p.n {
+                let row = (j + G) * self.w + G;
+                for k in row..row + self.p.n {
+                    let keep = (-self.p.gamma0 * dt / (1.0 + c[k])).exp();
+                    self.mx[k] *= keep;
+                    self.my[k] *= keep;
+                }
             }
         } else {
             let keep = (-self.lubricated(self.p.gamma0) * dt).exp();
             self.mx.iter_mut().for_each(|m| *m *= keep);
             self.my.iter_mut().for_each(|m| *m *= keep);
         }
+        mirror(&mut self.rho, self.p.n, self.w, 1.0, 1.0);
+        mirror(&mut self.temp, self.p.n, self.w, 1.0, 1.0);
         self.t += dt;
+    }
+
+    /// One step no longer than `limit`. Returns its length.
+    pub fn step(&mut self, limit: f64) -> f64 {
+        let dt = self.longest().min(limit);
+        self.step_with_dt(dt);
         dt
     }
 

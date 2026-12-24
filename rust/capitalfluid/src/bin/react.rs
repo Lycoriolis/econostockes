@@ -45,10 +45,11 @@ fn one_with(r: Rules, n: usize, news: f64, calm: usize) -> String {
         }
     }
     let warn = (r.warn_hype, r.warn_time);
+    let flags = (r.equilibrium_lending, r.money_only_hype);
     let r = rows.into_iter().map(nums).collect::<Vec<_>>();
     format!(
-        "{{\"warn_hype\":{},\"warn_time\":{},\"credit\":{credit},\"hype_per_volume\":{hype},\"n\":{n},\"news\":{news},\"calm\":{calm},\"repay_time\":{repay_time},\"dt\":0.1,\"fires\":{},\"money\":{},\"temp\":{},\"credit_near\":{},\"hype\":{}}}",
-        warn.0, warn.1, nums(s.fires.iter().map(|e| e.t)), r[0], r[1], r[2], r[3]
+        "{{\"warn_hype\":{},\"warn_time\":{},\"credit\":{credit},\"hype_per_volume\":{hype},\"eq_lending\":{},\"money_only_hype\":{},\"n\":{n},\"news\":{news},\"calm\":{calm},\"repay_time\":{repay_time},\"dt\":0.1,\"fires\":{},\"money\":{},\"temp\":{},\"credit_near\":{},\"hype\":{}}}",
+        warn.0, warn.1, flags.0, flags.1, nums(s.fires.iter().map(|e| e.t)), r[0], r[1], r[2], r[3]
     )
 }
 
@@ -65,7 +66,7 @@ const END: f64 = 120.0;
 
 /// 120 companies whose fortunes change by sudden news. The news is the same for a given seed.
 fn economy(seed: u64, r: Rules, n: usize, detail: bool) -> String {
-    economy_seen(seed, r, n, detail, |_, _| {})
+    economy_geom(seed, r, n, LEN, 0.6, APART, detail, |_, _| {})
 }
 
 /// The same, showing the state to `see` every 0.5 time units.
@@ -74,20 +75,33 @@ fn economy_seen(
     r: Rules,
     n: usize,
     detail: bool,
+    see: impl FnMut(usize, &TwoFluids),
+) -> String {
+    economy_geom(seed, r, n, LEN, 0.6, APART, detail, see)
+}
+
+fn economy_geom(
+    seed: u64,
+    r: Rules,
+    n: usize,
+    len: f64,
+    size: f64,
+    apart: f64,
+    detail: bool,
     mut see: impl FnMut(usize, &TwoFluids),
 ) -> String {
     let mut rng = Rng(seed.wrapping_mul(1_000_003) + 29);
     let mut births = Rng(seed.wrapping_mul(7_000_003) + 31);
     let depth = |z: f64| (FORTUNE.0 + FORTUNE.1 * z).max(0.0);
-    let spot = |g: &mut Rng| (1.0 + g.uniform() * (LEN - 2.0), 1.0 + g.uniform() * (LEN - 2.0));
+    let spot = |g: &mut Rng| (1.0 + g.uniform() * (len - 2.0), 1.0 + g.uniform() * (len - 2.0));
     let mut cs: Vec<Company> = vec![];
     while cs.len() < FIRMS {
         let (x, y) = spot(&mut rng);
-        if cs.iter().all(|c| (c.x - x).hypot(c.y - y) > APART) {
-            cs.push(Company { x, y, depth: depth(rng.normal()), heat: 0.0, size: 0.6 });
+        if cs.iter().all(|c| (c.x - x).hypot(c.y - y) > apart) {
+            cs.push(Company { x, y, depth: depth(rng.normal()), heat: 0.0, size });
         }
     }
-    let mut s = TwoFluids::new(Params { n, len: LEN, ..Params::default() }, r, cs);
+    let mut s = TwoFluids::new(Params { n, len, ..Params::default() }, r, cs);
     let start = s.money.total();
     let news = 1.0 - (-TICK / FORTUNE.2).exp();
     let mut died = vec![f64::NAN; FIRMS];
@@ -108,7 +122,7 @@ fn economy_seen(
                     let (x, y) = spot(&mut births);
                     let free = (0..FIRMS).all(|j| {
                         !s.firms[j].alive
-                            || (s.companies[j].x - x).hypot(s.companies[j].y - y) > APART
+                            || (s.companies[j].x - x).hypot(s.companies[j].y - y) > apart
                     });
                     let h = s.money.dx();
                     let calm = s.money.temp[s.money.at((x / h) as usize, (y / h) as usize)] < 1.1;
@@ -132,7 +146,7 @@ fn economy_seen(
             see(k, &s);
             gap.push(s.money.misplaced());
             wild.push(s.money.agitation());
-            level.push(s.credit.as_ref().map_or(0.0, |c| c.total() / (LEN * LEN)));
+            level.push(s.credit.as_ref().map_or(0.0, |c| c.total() / (len * len)));
             let up = s.firms.iter().filter(|f| f.alive);
             alive.push(up.clone().count() as f64);
             hot.push(up.filter(|f| f.on_fire).count() as f64);
@@ -170,8 +184,8 @@ fn economy_seen(
         format!("[{:.3},{:.3},{},{:.4},{}]", c.start, c.end, c.firm, c.rise, u8::from(c.seized))
     }));
     format!(
-        "{{\"window\":{},\"output\":{},\"chances\":{chances},\"warn_hype\":{},\"warn_time\":{},\"credit_present\":{},\"seed\":{seed},\"credit\":{},\"hype_per_volume\":{},\"freeze\":{},\"n\":{n},\"firms\":{FIRMS},\"end\":{END},\"dt\":0.5,\"drift\":{},\"fires\":{},\"failures\":{},\"misplaced\":{},\"agitation\":{},\"alive\":{},\"on_fire\":{},\"table\":{{\"alive\":{},\"money\":{},\"temp\":{},\"credit\":{},\"hype\":{},\"depth\":{},\"nearby\":{},\"gap\":{}}}}}",
-        r.window, nums(output), r.warn_hype, r.warn_time, nums(level), r.credit, r.hype, r.freeze, num(s.money.total() / start - 1.0), events(&s.fires),
+        "{{\"window\":{},\"output\":{},\"chances\":{chances},\"warn_hype\":{},\"warn_time\":{},\"credit_present\":{},\"seed\":{seed},\"credit\":{},\"hype_per_volume\":{},\"eq_lending\":{},\"money_only_hype\":{},\"size\":{size},\"apart\":{apart},\"len\":{len},\"freeze\":{},\"n\":{n},\"firms\":{FIRMS},\"end\":{END},\"dt\":0.5,\"drift\":{},\"fires\":{},\"failures\":{},\"misplaced\":{},\"agitation\":{},\"alive\":{},\"on_fire\":{},\"table\":{{\"alive\":{},\"money\":{},\"temp\":{},\"credit\":{},\"hype\":{},\"depth\":{},\"nearby\":{},\"gap\":{}}}}}",
+        r.window, nums(output), r.warn_hype, r.warn_time, nums(level), r.credit, r.hype, r.equilibrium_lending, r.money_only_hype, r.freeze, num(s.money.total() / start - 1.0), events(&s.fires),
         events(&s.failures), nums(gap), nums(wild), nums(alive), nums(hot), t[0], t[1], t[2], t[3],
         t[4], t[5], t[6], t[7]
     )
@@ -295,6 +309,93 @@ fn main() {
         "hype" => cross(&[0.5, 2.0], &[0.0, 1.0, 4.0])
             .into_par_iter()
             .map(|(hype, credit)| economy(seed, Rules { credit, hype, ..base }, CELLS, false))
+            .collect(),
+        // Post-review ablations: equilibrium lending, money-only hype, non-overlapping firms, refinement.
+        "audit_one" => {
+            let mut jobs = vec![];
+            for &credit in &[0.0, 1.0, 2.0, 4.0, 8.0, 16.0] {
+                for &news in &[0.0, 0.5] {
+                    jobs.push((Rules { credit, ..base }, news));
+                    jobs.push((Rules { credit, equilibrium_lending: true, ..base }, news));
+                }
+                for &hype in &[1.0, 2.0, 4.0, 8.0] {
+                    jobs.push((
+                        Rules {
+                            credit,
+                            hype,
+                            equilibrium_lending: true,
+                            money_only_hype: true,
+                            ..base
+                        },
+                        0.5,
+                    ));
+                }
+            }
+            jobs.into_par_iter().map(|(r, news)| one_with(r, 48, news, 40)).collect()
+        }
+        "audit_economy" => {
+            let jobs = vec![
+                Rules { credit: 0.0, ..base },
+                Rules { credit: 1.0, ..base },
+                Rules { credit: 2.0, ..base },
+                Rules { credit: 4.0, ..base },
+                Rules { credit: 1.0, equilibrium_lending: true, ..base },
+                Rules { credit: 2.0, equilibrium_lending: true, ..base },
+                Rules { credit: 4.0, equilibrium_lending: true, ..base },
+                Rules {
+                    credit: 2.0,
+                    hype: 1.0,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                },
+                Rules {
+                    credit: 4.0,
+                    hype: 1.0,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                },
+                Rules {
+                    credit: 0.0,
+                    hype: 4.0,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                },
+                Rules {
+                    credit: 2.0,
+                    hype: 4.0,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                },
+                Rules {
+                    credit: 4.0,
+                    hype: 4.0,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                },
+            ];
+            jobs.into_par_iter().map(|r| economy(seed, r, CELLS, false)).collect()
+        }
+        "audit_refine" => [CELLS, 172]
+            .into_par_iter()
+            .map(|n| economy(seed, Rules { credit: 2.0, ..base }, n, false))
+            .collect(),
+        // Zero kernel overlap: 2 * (3 * 0.32) = 1.92 < 2.0 spacing; neighbors in [2.0, 2.5] still tested.
+        "audit_no_overlap" => [(1.0, false), (2.0, false), (4.0, false), (2.0, true), (4.0, true)]
+            .into_par_iter()
+            .map(|(credit, eq)| {
+                let r = Rules { credit, equilibrium_lending: eq, ..base };
+                economy_geom(seed, r, 192, 32.0, 0.32, 2.0, false, |_, _| {})
+            })
+            .collect(),
+        // Extra high-credit points for prevention.py so credit = 4 fair opponent is interpolated, not clamped.
+        "audit_less_high" => [6.0, 8.0]
+            .into_par_iter()
+            .map(|credit| economy(seed, Rules { credit, ..base }, CELLS, true))
             .collect(),
         other => panic!("unknown experiment {other}"),
     };

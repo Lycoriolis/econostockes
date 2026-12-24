@@ -36,16 +36,24 @@ def measure(run):
             "failures": sum(e[0] > 20 for e in run["failures"])}
 
 
-def compare(d, seed):
-    """{(credit, setting): (prevention, fair opponent, no prevention)} for one seed."""
-    less = {r["credit"]: measure(r) for r in json.loads((d / f"less_{seed}.json").read_text())}
+def compare(d, seed, extra_less=False):
+    """{(credit, setting): (prevention, fair opponent, no prevention, clamped)} for one seed."""
+    less_runs = json.loads((d / f"less_{seed}.json").read_text())
+    if extra_less:
+        high = d / f"audit_less_high_{seed}.json"
+        if high.exists():
+            less_runs = less_runs + json.loads(high.read_text())
+    less = {r["credit"]: measure(r) for r in less_runs}
     line = sorted(less.values(), key=lambda m: m["credit_present"])
     x = [m["credit_present"] for m in line]
     out = {}
     for r in json.loads((d / f"prevent_{seed}.json").read_text()):
         m = measure(r)
+        clamped = m["credit_present"] > max(x) or m["credit_present"] < min(x)
         fair = {k: float(np.interp(m["credit_present"], x, [v[k] for v in line])) for k in KEYS}
-        out[r["credit"], SETTINGS.index((r["warn_hype"], r["warn_time"]))] = m, fair, less[r["credit"]]
+        out[r["credit"], SETTINGS.index((r["warn_hype"], r["warn_time"]))] = (
+            m, fair, less[r["credit"]], clamped
+        )
     return out
 
 
@@ -55,10 +63,11 @@ def mean(rows):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("step", choices=["choose", "test"])
+    p.add_argument("step", choices=["choose", "test", "audit"])
     p.add_argument("--dir", type=pathlib.Path, default=pathlib.Path("results/fluid/react"))
     a = p.parse_args()
-    runs = [compare(a.dir, s) for s in (range(2) if a.step == "choose" else range(10, 15))]
+    seeds = range(2) if a.step == "choose" else range(10, 15)
+    runs = [compare(a.dir, s, extra_less=(a.step == "audit")) for s in seeds]
     show = lambda m: " ".join(f"{k} {v:.4f}" for k, v in m.items())  # noqa: E731
     if a.step == "choose":
         best = []
@@ -74,8 +83,10 @@ def main():
     for c in (2, 4):
         rows = [v for r in runs for (cc, _), v in r.items() if cc == c]
         got, fair, none = (mean([r[j] for r in rows]) for j in range(3))
+        clamped_seeds = sum(bool(r[3]) for r in rows)
         gap = {k: np.array([r[0][k] - r[1][k] for r in rows]) for k in KEYS}
         out[c] = {"prevention": got, "less_credit": fair, "no_prevention": none,
+                  "clamped_seeds": clamped_seeds,
                   "prevention_minus_less_credit": {
                       k: [round(float(v.mean()), 4), round(float(v.std(ddof=1) / len(v) ** 0.5), 4)]
                       for k, v in gap.items()},
@@ -85,7 +96,8 @@ def main():
         print("credit", c, *(f"{k}: {show(v) if 'credit_present' in v or k == 'less_credit' else v}"
                              if isinstance(v, dict) else f"{k}: {v}" for k, v in out[c].items()),
               sep="\n  ")
-    (a.dir / "prevention_tested.json").write_text(json.dumps(out, indent=1))
+    target = "prevention_audit.json" if a.step == "audit" else "prevention_tested.json"
+    (a.dir / target).write_text(json.dumps(out, indent=1))
 
 
 if __name__ == "__main__":
