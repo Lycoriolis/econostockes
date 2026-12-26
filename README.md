@@ -5,11 +5,15 @@ is a depression that pulls it in.
 
 **The model.** [`rust/capitalfluid`](docs/capital-fluid-model.md) builds the idea directly: a 2D
 Navier-Stokes fluid where the fluid is capital, companies are depressions and hot spots, and credit
-is a lubricant that adds no capital. It shows what the idea implies, in arbitrary units. It is not
-fitted to data. In its [second version](docs/company-reactions-design.md), companies can overheat, catch
-fire and fail, credit is a real second fluid, and chances close if money comes too late. There, more
-credit means more fires, single fires could not be predicted well enough, and a little credit pays only
-when chances are short.
+is a lubricant that adds no capital. It shows what the idea implies, in arbitrary units. In its
+[second version](docs/company-reactions-design.md), credit is a real second fluid, companies could
+overheat and catch fire, and chances close if money comes too late. Fire was
+[compared with real booms and crashes](docs/real-life-booms.md), failed, and was dropped. In the
+[current version](docs/growing-companies.md), companies grow and shrink for good, and the model is tuned
+on ordinary months of real US industries, then tested on their booms and crashes. The fifth
+version is the first to make realistic booms and crashes on the data it learned from (46% of doublings crash,
+against 58% in real life), narrowly. It did not predict the following years better than the version before, and
+the fluid no longer helps on ordinary months.
 
 **The tests.** The rest of the project tests, at three scales, whether capital really flows like a
 fluid into higher-return "depressions":
@@ -43,7 +47,9 @@ Three rules hold everywhere in the code and the documents:
 |---|---|
 | [Blog post](https://lycoriolis.github.io/posts/econostockes-fluid-economy/) | chronological narrative write-up and interactive figures on *The Wired* |
 | [docs/capital-fluid-model.md](docs/capital-fluid-model.md) | the fluid simulator: model, predictions and results |
-| [docs/company-reactions-design.md](docs/company-reactions-design.md) | its second version: fires, warning signs, prevention, and what credit is good for |
+| [docs/company-reactions-design.md](docs/company-reactions-design.md) | its second version: credit as a second fluid, and fires (since dropped) |
+| [docs/real-life-booms.md](docs/real-life-booms.md) | fire against real booms and crashes: it failed |
+| [docs/growing-companies.md](docs/growing-companies.md) | the current version: rules, tuning on real months, and the final test |
 | [docs/writeup.md](docs/writeup.md) | the Stage 8 synthesis report: thesis, model, results, what failed, what is left |
 | [docs/foundation.md](docs/foundation.md) | the thesis, the definitions and the literature map |
 | [docs/roadmap.md](docs/roadmap.md) | the plan, where each stage stands and what has been learned |

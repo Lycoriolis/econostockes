@@ -2,6 +2,11 @@
 
 Status: **approved by the owner ("Build it", 2026-12-21).** The built version and its predictions
 are in the section "Built version".
+
+**Fire was dropped on 2026-12-24** (*owner*: "Drop fire"). Compared with real booms and crashes it did worse than
+the same economy without it (`docs/real-life-booms.md`). Every result below that involves fires, hype or heat is
+kept as a record of a model that failed that comparison. What replaced it is in `docs/growing-companies.md`.
+
 The owner asked for "system design, research on how possibly can trigger overheating or other
 reactions [...] inspired from navier stockes parameters equation". The physics below is standard.
 Every economic reading is Claude's proposal unless it is marked *owner*.
@@ -512,6 +517,127 @@ unprevented `credit = 4` (`1.843`), so `np.interp` silently clamped at the right
     done
     uv run python -m experiments.fluid.prevention audit
     uv run python -m experiments.fluid.audit_report
+
+## Credit as pure oil (rules written before the runs, 2026-12-24)
+
+**Owner's decision, 2026-12-24:** asked what creates hype when it rushes into a company, the owner chose
+**"Only real money"**. Until now credit's own volume also made hype: that was Claude's reading of "it is
+volume that moves, so it counts in the flow", and the audit above shows it caused most of the fires.
+"A little credit pays, when chances are short" rests on those fires, so it is tested again.
+
+- **Hype:** only real money rushing in (`money_only_hype`).
+- **Lending** *(Claude's choice)*: lenders aim for more credit where companies pull more
+  (`equilibrium_lending`), so that credit does not change where calm money rests. This fits the owner's
+  "only helps money move". Uniform lending, as before, is run beside it at credit 1 and 4.
+- **Unchanged:** all other settings, the closing chances (1, 1.5 and 3), "enough" = half, the measures.
+- **Credit:** 0, 0.5, 1, 2, 4, 8 and 16. The range goes higher than before because the fires that
+  stopped it may be gone.
+- **Beside it:** hype four times stronger, chances of 1, credit 0, 1, 4 and 16. The audit found that real
+  money alone can then start fires.
+- **Choosing:** the best credit for each length of chance on seeds 0 and 1. **Testing:** once, on seeds 20
+  to 24, never used before. The first 20 time units are ignored.
+- The recorded runs keep their rule: the default settings do not change.
+
+Known before writing this: in the audit (seed 0, no closing chances) this rule leaves 0.01% of companies
+on fire at credit 2 and 0.56% at credit 4. So O1 is a weak test.
+
+- **O1.** Less than 2% of companies on fire for every credit up to 4.
+- **O2.** With chances of 1 and 1.5, the best credit is 2 or more (it was 1 and 0.5).
+- **O3.** With chances of 1 and 1.5, the chosen credit gives at least 53% and 28% more output than none,
+  that is, no less than under the old rule.
+- **O4.** There is still too much of a good thing: with chances of 1 and 1.5, credit 16 gives at least 5%
+  less output than the chosen credit, because money sloshes.
+- **O5.** With chances of 3, no credit level gives 5% more output than none.
+- **O6.** With hype four times stronger and chances of 1, credit 4 gives less output than credit 1.
+
+### Outcome (seeds 20 to 24, run once, 2026-12-24)
+
+Chosen on seeds 0 and 1: credit 4 for chances of 1, credit 2 for 1.5 and 3. Numbers in
+`results/fluid/react/oil_tested.json`, written by `experiments/fluid/oil.py`.
+
+| Prediction | Result | Holds? |
+|---|---|---|
+| O1 | at credit 4, 2.2% on fire with chances of 1, 2.1% with 1.5, 1.9% with 3; below 1% up to credit 2 | **no, just missed** |
+| O2 | best credit 4 for chances of 1, 2 for 1.5 | yes |
+| O3 | +93% for chances of 1 (seeds +83% to +102%), +40% for 1.5 (+36% to +42%) | yes |
+| O4 | credit 16 gives 43% and 41% less than the chosen credit | yes |
+| O5 | with chances of 3, credit 1 and 2 give +5.4% | **no, just missed** |
+| O6 | with strong hype, credit 4 gives 5.9% more than credit 1, in all five seeds | **no, the opposite** |
+
+- **Credit 2 or 4 for chances of 1?** Close: +90% against +93%, and seed 21 prefers 2. Credit 4 has four
+  times the fires (2.2% against 0.5% of companies).
+- **Strong hype cancels the gain.** With chances of 1, output is 0.39, 0.37 and 0.39 at credit 0, 1 and 4,
+  with 42%, 61% and 77% of companies on fire. Credit pays only while hype stays mild.
+- **Lending style.** Even lending gives about the same output at credit 1, but 9% less at credit 4 with
+  chances of 1 (5% less with 1.5), and two to three times the fires.
+- **Why too much credit hurts is not shown here.** At credit 16 money is in the wrong place (27% against
+  5% at credit 4) and 11% of companies burn. O4 blamed sloshing; the momentum test below checks that.
+- The new code gives byte-identical output to the old one at full momentum (`film`, seed 10).
+
+## Does momentum matter? (rules written before the runs, 2026-12-24)
+
+What separates Navier-Stokes from simple spreading is momentum: money keeps going because it was already
+moving. The owner agreed to test it ("Yes, test it"). **The test is Claude's design.**
+
+- **How.** Both fluids keep only a share `m` of their momentum, and everything else stays the same. This
+  needs no new solver: `m a = F` with less `m` is the same equation on a faster clock, so frictions,
+  viscosity and all waiting times are rescaled (`Params::with_inertia`, `Rules::on_clock`).
+- **A tenth, not zero.** Zero cannot be run this way, and less momentum costs more computing. With `m` =
+  0.1, a push is forgotten after 0.05 time units without credit, 0.25 at credit 4 and 0.85 at credit 16,
+  against 0.5, 2.5 and 8.5 with full momentum. The small box also runs at a hundredth.
+- **Small box** (one company, credit as a dial, as in Figure 3): settling time at twelve amounts of credit.
+- **Economy** (120 companies, pure oil rule, chances of 1): credit 0, 1, 4 and 16, then credit 0, 1 and 4
+  with hype four times stronger. Same seeds, companies and news as the pure oil test (20 to 24), so every
+  run has a twin with full momentum.
+
+Predictions. M1 and M2 follow from the physics of a damped spring; M3 to M5 are open.
+
+- **M1.** In the small box the best amount of credit grows as momentum shrinks: from about 2 to at least 5
+  at a tenth and at least 20 at a hundredth.
+- **M2.** Without credit, the small box settles within 10% of the same time at every `m`.
+- **M3.** At credit 0 and 1, output changes by less than 5%.
+- **M4.** At credit 16, output is at least 5% higher with a tenth of the momentum: no more sloshing.
+- **M5.** With strong hype, credit 4 has at least a third fewer companies on fire with a tenth of the
+  momentum, because money no longer overshoots.
+
+**Known limit, measured before the runs.** With little momentum the grid itself spreads money a little.
+Against the exact fading rate of a small wave, on the grid used here, money spreads 1% (wide wave) to 7%
+(narrow, about the width of a company's pull) too fast at `m` = 0.1, and 9% (wide) at 0.01. On a grid twice
+as fine this falls to 1% and 2%. So a change of a few percent at credit 0 or 1 is not to be trusted without
+a finer run.
+
+**What decides.** Momentum adds nothing to the economy if, at normal hype, output changes by less than 5%
+at credit 0, 1 and 4 and the best of the four credit levels stays the same. Then a simpler model of
+spreading would do for the results about companies. Otherwise it matters, and the difference is what to
+look for in real data.
+
+### Outcome (seeds 20 to 24, run once, 2026-12-24)
+
+Numbers in `results/fluid/react/momentum_tested.json`, written by `experiments/fluid/momentum.py`.
+
+| Prediction | Result | Holds? |
+|---|---|---|
+| M1 | small box: best credit 2 with full momentum, 8 at a tenth, 35 at a hundredth | yes |
+| M2 | small box without credit: 16.7, 17.2 and 17.1 | yes |
+| M3 | with a tenth of the momentum, output +9% at credit 0 and +32% at credit 1 | **no** |
+| M4 | at credit 16, -10% (seeds -28% to +5%) | **no, the opposite on average** |
+| M5 | strong hype, credit 4: 4% fewer companies on fire | **no** |
+
+By the rule above, **momentum matters**: output changes by 9%, 32% and 8% at credit 0, 1 and 4, and the best
+of the four levels moves from credit 4 to credit 1. All of this waits for the finer grid below.
+
+### Follow-up checks (rules written after those results, before these runs)
+
+These are chosen because of what came out, so they explain; they are not fresh predictions.
+
+- **Finer grid.** Chances of 1, credit 0, 1 and 4, both momentum levels, seeds 20 and 21, with cells 1.5
+  times smaller. The change at a credit level is trusted if, on the finer grid, it has the same sign in both
+  seeds, averages at least 5%, and keeps at least half of its size on the usual grid (same two seeds).
+- **No hype.** Credit 1, 4 and 16 with hype off, both momentum levels, all five seeds. If credit 16 still
+  gives at least 5% less than credit 4 with no fires, sloshing or something else hurts, not fire. If a tenth
+  of the momentum then removes most of that loss, it is sloshing.
+- **Long chances.** Chances of 3, credit 0 and 2, a tenth of the momentum, seeds 20 to 22. If output changes
+  by less than 5%, momentum matters mainly by making money late for short chances.
 
 ## Open, for the owner
 

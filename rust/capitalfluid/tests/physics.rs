@@ -1,5 +1,5 @@
 //! The checks listed in docs/capital-fluid-model.md.
-use capitalfluid::{Company, Fluid, Params};
+use capitalfluid::{Company, Fluid, Params, Rng};
 use std::f64::consts::PI;
 
 fn dip(depth: f64) -> Company {
@@ -146,4 +146,57 @@ fn non_isothermal_hydrostatic_error_is_second_order() {
     };
     let (e1, e2) = (drift(32), drift(64));
     assert!(e2 < 0.30 * e1, "expected ~4x error drop from 32->64, got e32={e1} e64={e2}");
+}
+
+/// With little momentum a pile of money spreads like heat. A wave of wavenumber k and friction g
+/// fades at the slow root of m s^2 - g s + k^2 = 0, which tends to k^2 / g.
+#[test]
+fn without_momentum_money_only_spreads() {
+    // With less momentum the grid smears more, so the lightest fluid gets a finer one.
+    for (m, n) in [(1.0, 48), (0.1, 48), (0.01, 96)] {
+        let (g, k0) = (2.0, 2.0 * PI / 10.0);
+        let p = Params { gamma0: g, nu0: 0.0, n, ..Params::default() };
+        let (p, clock) = p.with_inertia(m);
+        let mut f = Fluid::new(p);
+        for j in 0..n {
+            for i in 0..n {
+                let k = f.at(i, j);
+                f.rho[k] = 1.0 + 1e-3 * (k0 * f.pos(i)).cos();
+            }
+        }
+        let amp = |f: &Fluid| {
+            (0..n).map(|i| (f.rho[f.at(i, 10)] - 1.0) * (k0 * f.pos(i)).cos()).sum::<f64>()
+        };
+        f.run_to(2.0 * clock);
+        let a = amp(&f);
+        f.run_to(6.0 * clock);
+        let rate = -(amp(&f) / a).ln() / 4.0;
+        let want = (g - (g * g - 4.0 * m * k0 * k0).sqrt()) / (2.0 * m);
+        assert!((rate / want - 1.0).abs() < 0.03, "m {m}: {rate} against {want}");
+    }
+}
+
+/// A very poor place next to a very rich one, changing again and again: no cell may go below empty,
+/// and the clock must keep running.
+#[test]
+fn a_poor_place_next_to_a_rich_one_never_goes_below_empty() {
+    for seed in 0..4 {
+        let mut rng = Rng(seed * 7 + 3);
+        let mut f = Fluid::new(Params { n: 15, len: 6.0, ..Params::default() });
+        let before = f.total();
+        for month in 1..=60 {
+            let at = |x: f64, depth: f64| Company { x, y: 3.0, depth, heat: 0.0, size: 0.6 };
+            f.set_companies(&[at(2.0, -4.3 * rng.uniform()), at(3.5, 4.5 * rng.uniform())]);
+            let (end, mut steps) = (5.0 * month as f64, 0);
+            while f.t < end - 1e-12 {
+                f.step(end - f.t);
+                steps += 1;
+                assert!(steps < 2000, "stuck: seed {seed}, month {month}");
+            }
+            for j in 0..15 {
+                assert!((0..15).all(|i| f.rho[f.at(i, j)] > 0.0));
+            }
+        }
+        assert!((f.total() / before - 1.0).abs() < 1e-10);
+    }
 }

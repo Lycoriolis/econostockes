@@ -5,6 +5,7 @@
 //! non-isothermal stationary pressure balance, so a settled economy stays settled. Capital only
 //! moves through cell faces, so the total is conserved to rounding.
 
+pub mod life;
 pub mod react;
 
 /// Ghost layers on each side.
@@ -36,6 +37,23 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params { n: 96, len: 10.0, gamma0: 2.0, nu0: 0.3, kappa: 0.1, tau: 1.0, credit: 0.0 }
+    }
+}
+
+impl Params {
+    /// The same fluid with its momentum multiplied by `m`, on a clock that runs `1/sqrt(m)` times
+    /// faster. Newton's law `m a = F` keeps its form when times, frictions and viscosity grow by
+    /// that factor and heat spreads that much slower, so the solver needs no change.
+    pub fn with_inertia(self, m: f64) -> (Self, f64) {
+        let c = 1.0 / m.sqrt();
+        let p = Params {
+            gamma0: self.gamma0 * c,
+            nu0: self.nu0 * c,
+            kappa: self.kappa / c,
+            tau: self.tau * c,
+            ..self
+        };
+        (p, c)
     }
 }
 
@@ -307,7 +325,9 @@ impl Fluid {
                         Some(c) => self.p.nu0 / (1.0 + 0.5 * (c[l] + c[q])),
                         None => nu,
                     };
-                    let mu = nu * 0.5 * (r[l] + r[q]);
+                    // Between a full cell and a nearly empty one the average would throw the light
+                    // cell about faster than the step allows, so the lighter one sets a limit.
+                    let mu = nu * (0.5 * (r[l] + r[q])).min(2.0 * r[l].min(r[q]));
                     let dn = |f: &[f64]| (f[q] - f[l]) * h;
                     let dt_ = |f: &[f64]| (f[l + o] + f[q + o] - f[l - o] - f[q - o]) * 0.25 * h;
                     fn_ -= mu * (4.0 / 3.0 * dn(un) - 2.0 / 3.0 * dt_(ut));
@@ -358,6 +378,7 @@ impl Fluid {
 
     /// Advance by an exact step `dt` (caller must ensure `dt <= self.longest()`).
     pub(crate) fn step_with_dt(&mut self, dt: f64) {
+        assert!(dt > 1e-13, "the fluid's clock has stopped at {}", self.t);
         let old = [self.rho.clone(), self.mx.clone(), self.my.clone(), self.temp.clone()];
         for stage in 0..2 {
             self.primitives();

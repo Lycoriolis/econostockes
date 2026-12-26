@@ -1,8 +1,11 @@
-//! Money and credit as two fluids sharing one map, with companies that can overheat
-//! (docs/company-reactions-design.md, "Built version").
+//! Money and credit as two fluids sharing one map (docs/company-reactions-design.md, "Built version").
 //!
 //! Credit has volume: it flows, pushes and is pushed. It thins money where it is, and it is never
-//! counted as real money. Each company turns volume rushing in into hype, and hype burns when hot.
+//! counted as real money.
+//!
+//! "Fire" (volume rushing in makes hype, and hype burns when hot) is off unless `hype` is set. It was
+//! dropped on 2026-12-24 because it does not copy real booms (docs/real-life-booms.md). The code stays
+//! so that the recorded runs can be repeated.
 
 use super::{Company, Fluid, Params, mirror};
 
@@ -22,6 +25,7 @@ pub struct Rules {
     /// Prevention: above this hype, lending stops around the company and credit is called. 0 = off.
     pub warn_hype: f64,
     pub warn_time: f64,
+    /// Hype made by each unit of volume rushing in. 0 = no fire, the standard model.
     pub hype: f64,
     pub fade_time: f64,
     pub burn: f64,
@@ -40,6 +44,8 @@ pub struct Rules {
     /// When true, only real money rushing in creates hype (credit acts strictly as lubricant/drag,
     /// never as hype fuel).
     pub money_only_hype: bool,
+    /// Share of the momentum both fluids keep. The runs apply it with `on_clock`.
+    pub inertia: f64,
 }
 
 impl Default for Rules {
@@ -54,7 +60,7 @@ impl Default for Rules {
             call_time: 1.0,
             warn_hype: 0.0,
             warn_time: 1.0,
-            hype: 1.0,
+            hype: 0.0,
             fade_time: 2.0,
             burn: 0.05,
             heat: 4.0,
@@ -65,6 +71,26 @@ impl Default for Rules {
             enough: 0.5,
             equilibrium_lending: false,
             money_only_hype: false,
+            inertia: 1.0,
+        }
+    }
+}
+
+impl Rules {
+    /// The same rules on a clock that runs `c` times faster (see `Params::with_inertia`).
+    pub fn on_clock(self, c: f64) -> Self {
+        Rules {
+            repay_time: self.repay_time * c,
+            credit_gamma: self.credit_gamma * c,
+            credit_nu: self.credit_nu * c,
+            drag: self.drag * c,
+            call_time: self.call_time * c,
+            warn_time: self.warn_time * c,
+            fade_time: self.fade_time * c,
+            burn: self.burn / c,
+            memory: self.memory * c,
+            window: self.window * c,
+            ..self
         }
     }
 }
@@ -141,7 +167,8 @@ impl TwoFluids {
             c
         });
         for f in std::iter::once(&mut money).chain(credit.as_mut()) {
-            f.cold = false;
+            // Without fire nothing heats, and the solver can skip the temperature.
+            f.cold = r.hype == 0.0;
             f.set_companies(&companies);
             f.rho = f.resting();
         }
@@ -344,6 +371,22 @@ impl TwoFluids {
             self.apply();
         }
         dt
+    }
+
+    /// Put all money and credit at rest where the present depressions want them: no fluid at all.
+    pub fn settle_at_once(&mut self, dt: f64) {
+        for f in std::iter::once(&mut self.money).chain(self.credit.as_mut()) {
+            f.rho = f.resting();
+            f.mx.fill(0.0);
+            f.my.fill(0.0);
+            f.t += dt;
+        }
+        self.sync_fields();
+        for i in 0..self.firms.len() {
+            if self.firms[i].alive {
+                self.react(i, dt);
+            }
+        }
     }
 
     pub fn run_to(&mut self, t: f64) {

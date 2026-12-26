@@ -21,6 +21,26 @@ fn real_money_is_conserved_through_fire_and_failure() {
     assert!((s.money.total() / before - 1.0).abs() < 1e-12);
 }
 
+/// Fire was dropped (docs/real-life-booms.md): even a rush with lots of credit heats nothing.
+#[test]
+fn the_standard_model_has_no_fire() {
+    let hottest = |r: Rules| {
+        let mut s = TwoFluids::new(SMALL, r, vec![dip(1.0)]);
+        s.companies[0].depth = 1.8;
+        s.apply();
+        let mut hot: f64 = 0.0;
+        for k in 1..=100 {
+            s.run_to(k as f64 * 0.1);
+            hot = hot.max(s.firms[0].temp);
+        }
+        (hot, s.fires.len())
+    };
+    let r = Rules { credit: 8.0, ..Rules::default() };
+    let (hot, fires) = hottest(r);
+    assert!(hot < 1.05 && fires == 0, "{hot} {fires}");
+    assert!(hottest(Rules { hype: 4.0, ..r }).1 > 0);
+}
+
 #[test]
 fn without_credit_or_hype_it_is_the_old_simulator() {
     let mut old = Fluid::new(SMALL);
@@ -40,7 +60,7 @@ fn without_credit_or_hype_it_is_the_old_simulator() {
 /// Nothing changes, so nothing should move or heat, and lending keeps credit at its level.
 #[test]
 fn a_settled_economy_stays_calm() {
-    let r = Rules { credit: 4.0, ..Rules::default() };
+    let r = Rules { credit: 4.0, hype: 1.0, ..Rules::default() };
     let mut s = TwoFluids::new(SMALL, r, vec![dip(1.0)]);
     s.run_to(60.0);
     assert!(s.fires.is_empty() && s.failures.is_empty());
@@ -86,7 +106,8 @@ fn credit_helps_money_move() {
 #[test]
 fn prevention_only_acts_when_hype_builds() {
     let least = |warn_hype, news| {
-        let r = Rules { credit: 4.0, warn_hype, warn_time: 0.25, burn: 0.0, ..Rules::default() };
+        let r = Rules { credit: 4.0, hype: 1.0, warn_hype, warn_time: 0.25, burn: 0.0,
+            ..Rules::default() };
         let mut s = TwoFluids::new(SMALL, r, vec![dip(1.0)]);
         s.companies[0].depth += news;
         s.apply();
@@ -160,6 +181,7 @@ fn money_only_hype_ignores_credit_volume() {
     let run = |money_only| {
         let r = Rules {
             credit: 4.0,
+            hype: 1.0,
             equilibrium_lending: true,
             money_only_hype: money_only,
             burn: 0.0,

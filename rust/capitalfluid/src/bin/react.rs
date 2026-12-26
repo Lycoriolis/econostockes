@@ -1,5 +1,6 @@
-//! Companies that can overheat: the runs of docs/company-reactions-design.md, "Built version".
-//! Usage: react <one|grid|control|refine|economy|warn|freeze|hype|less|prevent|prevent_one|film|chance> <out.json> [seed]
+//! The runs of docs/company-reactions-design.md and docs/real-life-booms.md. They were made with fire
+//! (hype 1) unless they say otherwise; the standard model no longer has it.
+//! Usage: react <one|grid|control|refine|economy|warn|freeze|hype|less|prevent|prevent_one|film|chance|oil|light|light_fine|light_calm|light_long|booms> <out.json> [seed]
 use capitalfluid::react::{Event, Rules, TwoFluids};
 use capitalfluid::{Company, Params, Rng};
 use rayon::prelude::*;
@@ -66,10 +67,10 @@ const END: f64 = 120.0;
 
 /// 120 companies whose fortunes change by sudden news. The news is the same for a given seed.
 fn economy(seed: u64, r: Rules, n: usize, detail: bool) -> String {
-    economy_geom(seed, r, n, LEN, 0.6, APART, detail, |_, _| {})
+    economy_geom(seed, r, n, LEN, 0.6, APART, detail, END, |_, _| {})
 }
 
-/// The same, showing the state to `see` every 0.5 time units.
+/// The same, showing the state to `see` every tick.
 fn economy_seen(
     seed: u64,
     r: Rules,
@@ -77,7 +78,7 @@ fn economy_seen(
     detail: bool,
     see: impl FnMut(usize, &TwoFluids),
 ) -> String {
-    economy_geom(seed, r, n, LEN, 0.6, APART, detail, see)
+    economy_geom(seed, r, n, LEN, 0.6, APART, detail, END, see)
 }
 
 fn economy_geom(
@@ -88,6 +89,7 @@ fn economy_geom(
     size: f64,
     apart: f64,
     detail: bool,
+    end: f64,
     mut see: impl FnMut(usize, &TwoFluids),
 ) -> String {
     let mut rng = Rng(seed.wrapping_mul(1_000_003) + 29);
@@ -101,14 +103,16 @@ fn economy_geom(
             cs.push(Company { x, y, depth: depth(rng.normal()), heat: 0.0, size });
         }
     }
-    let mut s = TwoFluids::new(Params { n, len, ..Params::default() }, r, cs);
+    // `c` is how much faster the solver's clock runs than the economy's.
+    let (p, c) = Params { n, len, ..Params::default() }.with_inertia(r.inertia);
+    let mut s = TwoFluids::new(p, r.on_clock(c), cs);
     let start = s.money.total();
     let news = 1.0 - (-TICK / FORTUNE.2).exp();
     let mut died = vec![f64::NAN; FIRMS];
     let (mut gap, mut wild, mut alive, mut hot) = (vec![], vec![], vec![], vec![]);
     let (mut level, mut output) = (vec![], vec![]);
     let mut table = vec![vec![]; 8];
-    for k in 1..=(END / TICK).round() as usize {
+    for k in 1..=(end / TICK).round() as usize {
         let (mut moved, mut told) = (false, vec![]);
         for i in 0..FIRMS {
             let (u, z) = (rng.uniform(), rng.normal());
@@ -116,9 +120,9 @@ fn economy_geom(
                 told.push((i, depth(z)));
             } else if !s.firms[i].alive {
                 if died[i].is_nan() {
-                    died[i] = s.money.t;
+                    died[i] = s.money.t / c;
                 }
-                if s.money.t - died[i] >= REBIRTH {
+                if s.money.t / c - died[i] >= REBIRTH {
                     let (x, y) = spot(&mut births);
                     let free = (0..FIRMS).all(|j| {
                         !s.firms[j].alive
@@ -141,11 +145,11 @@ fn economy_geom(
         if !told.is_empty() {
             s.news(&told);
         }
-        s.run_to(k as f64 * TICK);
+        s.run_to(k as f64 * TICK * c);
+        see(k, &s);
         if k % 5 == 0 {
-            see(k, &s);
             gap.push(s.money.misplaced());
-            wild.push(s.money.agitation());
+            wild.push(s.money.agitation() * c);
             level.push(s.credit.as_ref().map_or(0.0, |c| c.total() / (len * len)));
             let up = s.firms.iter().filter(|f| f.alive);
             alive.push(up.clone().count() as f64);
@@ -180,12 +184,16 @@ fn economy_geom(
         }
     }
     let t = table.into_iter().map(nums).collect::<Vec<_>>();
-    let chances = arr(s.chances.iter().map(|c| {
-        format!("[{:.3},{:.3},{},{:.4},{}]", c.start, c.end, c.firm, c.rise, u8::from(c.seized))
+    let chances = arr(s.chances.iter().map(|o| {
+        let (start, end) = (o.start / c, o.end / c);
+        format!("[{start:.3},{end:.3},{},{:.4},{}]", o.firm, o.rise, u8::from(o.seized))
     }));
+    for e in s.fires.iter_mut().chain(&mut s.failures) {
+        e.t /= c;
+    }
     format!(
-        "{{\"window\":{},\"output\":{},\"chances\":{chances},\"warn_hype\":{},\"warn_time\":{},\"credit_present\":{},\"seed\":{seed},\"credit\":{},\"hype_per_volume\":{},\"eq_lending\":{},\"money_only_hype\":{},\"size\":{size},\"apart\":{apart},\"len\":{len},\"freeze\":{},\"n\":{n},\"firms\":{FIRMS},\"end\":{END},\"dt\":0.5,\"drift\":{},\"fires\":{},\"failures\":{},\"misplaced\":{},\"agitation\":{},\"alive\":{},\"on_fire\":{},\"table\":{{\"alive\":{},\"money\":{},\"temp\":{},\"credit\":{},\"hype\":{},\"depth\":{},\"nearby\":{},\"gap\":{}}}}}",
-        r.window, nums(output), r.warn_hype, r.warn_time, nums(level), r.credit, r.hype, r.equilibrium_lending, r.money_only_hype, r.freeze, num(s.money.total() / start - 1.0), events(&s.fires),
+        "{{\"inertia\":{},\"window\":{},\"output\":{},\"chances\":{chances},\"warn_hype\":{},\"warn_time\":{},\"credit_present\":{},\"seed\":{seed},\"credit\":{},\"hype_per_volume\":{},\"eq_lending\":{},\"money_only_hype\":{},\"size\":{size},\"apart\":{apart},\"len\":{len},\"freeze\":{},\"n\":{n},\"firms\":{FIRMS},\"end\":{end},\"dt\":0.5,\"drift\":{},\"fires\":{},\"failures\":{},\"misplaced\":{},\"agitation\":{},\"alive\":{},\"on_fire\":{},\"table\":{{\"alive\":{},\"money\":{},\"temp\":{},\"credit\":{},\"hype\":{},\"depth\":{},\"nearby\":{},\"gap\":{}}}}}",
+        r.inertia, r.window, nums(output), r.warn_hype, r.warn_time, nums(level), r.credit, r.hype, r.equilibrium_lending, r.money_only_hype, r.freeze, num(s.money.total() / start - 1.0), events(&s.fires),
         events(&s.failures), nums(gap), nums(wild), nums(alive), nums(hot), t[0], t[1], t[2], t[3],
         t[4], t[5], t[6], t[7]
     )
@@ -196,7 +204,7 @@ fn film(seed: u64, r: Rules, m: usize, from: f64, to: f64) -> String {
     let (mut maps, mut burning, mut people) = (vec![], vec![], vec![]);
     economy_seen(seed, r, CELLS, false, |k, s| {
         let t = k as f64 * TICK;
-        if t < from - 1e-9 || t > to + 1e-9 {
+        if k % 5 != 0 || t < from - 1e-9 || t > to + 1e-9 {
             return;
         }
         // Money in each coarse cell, sharing out the fine cells that straddle two of them.
@@ -231,11 +239,28 @@ fn film(seed: u64, r: Rules, m: usize, from: f64, to: f64) -> String {
     )
 }
 
+/// How long the runs for `booms` last.
+const LONG: f64 = 220.0;
+
+/// Money around every company at each tick, in thousandths (0 = no company there).
+fn history(seed: u64, r: Rules) -> String {
+    let mut money: Vec<Vec<i64>> = vec![vec![]; FIRMS];
+    economy_geom(seed, r, CELLS, LEN, 0.6, APART, false, LONG, |_, s| {
+        for (row, f) in money.iter_mut().zip(&s.firms) {
+            row.push(if f.alive { (f.money * 1000.0).round().max(1.0) as i64 } else { 0 });
+        }
+    });
+    format!(
+        "{{\"seed\":{seed},\"credit\":{},\"hype\":{},\"dt\":{TICK},\"money\":{}}}",
+        r.credit, r.hype, arr(money.into_iter().map(arr))
+    )
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     assert!(a.len() >= 3, "usage: react <experiment> <out.json> [seed]");
     let seed: u64 = a.get(3).map_or(0, |s| s.parse().unwrap());
-    let base = Rules::default();
+    let base = Rules { hype: 1.0, ..Rules::default() };
     let cross = |xs: &[f64], ys: &[f64]| -> Vec<(f64, f64)> {
         xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x, y))).collect()
     };
@@ -300,6 +325,82 @@ fn main() {
                 let warn_hype = if c < 0.0 { 0.2 } else { 0.0 };
                 let r = Rules { credit: c.abs(), window, warn_hype, ..base };
                 economy(seed, r, CELLS, false)
+            })
+            .collect(),
+        // Credit as pure oil: only real money makes hype. (window, credit, hype, even lending)
+        "oil" => {
+            let mut jobs: Vec<(f64, f64, f64, bool)> = vec![];
+            for (window, credit) in cross(&[1.5, 1.0, 3.0], &[16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.0]) {
+                jobs.push((window, credit, 1.0, false));
+            }
+            jobs.extend(cross(&[1.5, 1.0], &[1.0, 4.0]).into_iter().map(|(w, c)| (w, c, 1.0, true)));
+            jobs.extend([0.0, 1.0, 4.0, 16.0].map(|c| (1.0, c, 4.0, false)));
+            jobs.into_par_iter()
+                .map(|(window, credit, hype, even)| {
+                    let r = Rules {
+                        window,
+                        credit,
+                        hype,
+                        equilibrium_lending: !even,
+                        money_only_hype: true,
+                        ..base
+                    };
+                    economy(seed, r, CELLS, false)
+                })
+                .collect()
+        }
+        // Pure oil again, with a tenth of the momentum. (credit, hype)
+        "light" => [(0.0, 1.0), (1.0, 1.0), (4.0, 1.0), (16.0, 1.0), (0.0, 4.0), (1.0, 4.0), (4.0, 4.0)]
+            .into_par_iter()
+            .map(|(credit, hype)| {
+                let r = Rules {
+                    window: 1.0,
+                    credit,
+                    hype,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    inertia: 0.1,
+                    ..base
+                };
+                economy(seed, r, CELLS, false)
+            })
+            .collect(),
+        // Follow-ups to `light`: a finer grid, no hype at all, and chances that last.
+        "light_fine" | "light_calm" | "light_long" => {
+            let (window, hype, n, credits, inertias): (f64, f64, usize, &[f64], &[f64]) =
+                match a[1].as_str() {
+                    "light_fine" => (1.0, 1.0, CELLS * 3 / 2, &[0.0, 1.0, 4.0], &[0.1, 1.0]),
+                    "light_calm" => (1.0, 0.0, CELLS, &[1.0, 4.0, 16.0], &[0.1, 1.0]),
+                    _ => (3.0, 1.0, CELLS, &[0.0, 2.0], &[0.1]),
+                };
+            cross(inertias, credits)
+                .into_par_iter()
+                .map(|(inertia, credit)| {
+                    let r = Rules {
+                        window,
+                        credit,
+                        hype,
+                        equilibrium_lending: true,
+                        money_only_hype: true,
+                        inertia,
+                        ..base
+                    };
+                    economy(seed, r, n, false)
+                })
+                .collect()
+        }
+        // Do booms and crashes look like real ones? docs/real-life-booms.md
+        "booms" => cross(&[0.0, 1.0, 2.0, 4.0], &[0.0, 1.0, 2.0, 4.0])
+            .into_par_iter()
+            .map(|(credit, hype)| {
+                let r = Rules {
+                    credit,
+                    hype,
+                    equilibrium_lending: true,
+                    money_only_hype: true,
+                    ..base
+                };
+                history(seed, r)
             })
             .collect(),
         "freeze" => [2.0, 4.0, 8.0]
@@ -389,7 +490,7 @@ fn main() {
             .into_par_iter()
             .map(|(credit, eq)| {
                 let r = Rules { credit, equilibrium_lending: eq, ..base };
-                economy_geom(seed, r, 192, 32.0, 0.32, 2.0, false, |_, _| {})
+                economy_geom(seed, r, 192, 32.0, 0.32, 2.0, false, END, |_, _| {})
             })
             .collect(),
         // Extra high-credit points for prevention.py so credit = 4 fair opponent is interpolated, not clamped.

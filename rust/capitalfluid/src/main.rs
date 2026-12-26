@@ -1,5 +1,5 @@
 //! Runs the experiments of docs/capital-fluid-model.md and writes one JSON file each.
-//! Usage: capitalfluid <one|sweep|grid|economy|crunch|failure|release> <out.json>
+//! Usage: capitalfluid <one|sweep|momentum|grid|economy|crunch|failure|release> <out.json>
 use capitalfluid::{Company, Fluid, Params, Rng, disc};
 use rayon::prelude::*;
 
@@ -47,26 +47,28 @@ fn watch_one(p: Params, depth: f64, heat: f64, end: f64, frames: bool) -> String
     )
 }
 
-/// Time after which the company's capital stays within 5% of the change it had to make.
-fn settle(p: Params, end: f64) -> String {
+/// Time after which the company's capital stays within 5% of the change it had to make, for a fluid
+/// that keeps a share `m` of its momentum.
+fn settle_with(p: Params, end: f64, m: f64) -> String {
+    let (p, c) = p.with_inertia(m);
     let mut f = Fluid::new(p);
     f.set_companies(&single(1.5, 0.0));
     let base = f.capital_near(HERE.0, HERE.1, WATCH);
     let goal = disc(&f, &f.resting(), HERE.0, HERE.1, WATCH);
     let (mut last, mut peak, mut s) = (0.0, 0.0f64, 0);
-    while f.t < end {
+    while f.t < end * c {
         s += 1;
-        f.run_to(s as f64 * 0.1);
+        f.run_to(s as f64 * 0.1 * c);
         let r = (f.capital_near(HERE.0, HERE.1, WATCH) - base) / (goal - base);
         peak = peak.max(r);
         if (r - 1.0).abs() > 0.05 {
-            last = f.t;
+            last = f.t / c;
         }
     }
     let settled = last < end - 5.0;
     format!(
-        "{{\"credit\":{},\"gamma0\":{},\"n\":{},\"settle\":{},\"settled\":{settled},\"peak\":{}}}",
-        p.credit, p.gamma0, p.n, sig(last), sig(peak)
+        "{{\"inertia\":{m},\"credit\":{},\"gamma0\":{},\"n\":{},\"settle\":{},\"settled\":{settled},\"peak\":{}}}",
+        p.credit, p.gamma0 / c, p.n, sig(last), sig(peak)
     )
 }
 
@@ -247,7 +249,17 @@ fn main() {
                     jobs.push(coarse(c, g, 48));
                 }
             }
-            jobs.into_par_iter().map(|p| settle(p, 250.0)).collect()
+            jobs.into_par_iter().map(|p| settle_with(p, 250.0, 1.0)).collect()
+        }
+        // The same sweep with all, a tenth and a hundredth of the momentum.
+        "momentum" => {
+            let mut jobs = vec![];
+            for (m, end) in [(0.01, 60.0), (0.1, 60.0), (1.0, 250.0)] {
+                for c in [0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0, 35.0, 60.0, 100.0] {
+                    jobs.push((coarse(c, 2.0, 48), end, m));
+                }
+            }
+            jobs.into_par_iter().map(|(p, end, m)| settle_with(p, end, m)).collect()
         }
         "grid" => {
             let mut jobs = vec![];
@@ -256,7 +268,7 @@ fn main() {
                     jobs.push(coarse(c, 2.0, n));
                 }
             }
-            jobs.into_par_iter().map(|p| settle(p, 120.0)).collect()
+            jobs.into_par_iter().map(|p| settle_with(p, 120.0, 1.0)).collect()
         }
         "economy" => {
             let mut jobs = vec![];
