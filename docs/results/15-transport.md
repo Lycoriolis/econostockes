@@ -1,12 +1,14 @@
 # Money transport: how money moves between markets
 
-Every measured number below comes from `results/transport.json`, written by `uv run python
-experiments/transport.py --out results --workers 8` at commit 6973db2 on 2026-12-09 (seed 0,
+Every measured number below comes from `results/transport.json`, written by `uv run python -m
+experiments.transport.transport --out results --workers 8` at commit aa84994 on 2026-12-30 (seed 0,
 `settings.seed`; full size, `settings.quick` false in all four experiments; 400 runs on 8 worker
-processes; wall time of the runs 5,198.9 s, `wall_seconds` in `results/transport_timing.json`).
+processes; wall time of the runs 4,952.2 s, `wall_seconds` in `results/transport_timing.json`).
+The first run was on 2026-12-09, at a commit that a later cleanup of the history removed; the
+second run gave the same numbers and the same figures.
 `results/` is git-ignored, so the command regenerates the files; the runs are deterministic. The
 figures in `docs/results/figures/` with a `15-` prefix are copies of the PNGs the run writes.
-`uv run python -m experiments.trace_transport` prints every number in this document from the JSON,
+`uv run python -m experiments.transport.trace_transport` prints every number in this document from the JSON,
 under this document's headings and in its order, and runs no model. It recomputes from the seeds'
 values every mean and standard deviation over seeds that it quotes, every stored gap in standard
 errors between two sets of stored values, and the verdict from its three stored inputs, and it
@@ -353,9 +355,10 @@ hold had built.
 **The age control.** A fresh pattern placed as late in the run as the released one decays like an
 early fresh one, so the faster decay after a hold is the hold's (**tested**). This control was
 added after the 400 runs, at the owner's request, when the whole-branch review found the age
-difference (`experiments/transport_age.py`, committed as `c08bd14` before it ran; its measure,
-mark and reading were fixed in its docstring first; `results/transport_age.json`, 40 runs in 374
-s). On the verdict's row (ring of 32, length 8, s 0, 20 seeds, the same seed keys), the pattern
+difference (`experiments/transport/transport_age.py`, committed before it first ran, at a commit
+the same cleanup removed; its measure, mark and reading were fixed in its docstring first;
+`results/transport_age.json`, written by `uv run python -m experiments.transport.transport_age
+--out results --workers 8`, 40 runs in 370 s). On the verdict's row (ring of 32, length 8, s 0, 20 seeds, the same seed keys), the pattern
 is placed once, before month 25, on an economy that has held no pattern, and its decay ratio is
 read at the end of month 27, when the released one's is. To check the keys, every fresh run was
 run again and reproduced the stored values exactly.
