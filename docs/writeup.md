@@ -302,9 +302,11 @@ To move beyond Wright's `22.8%/month` firm-closure churn and pure outside-coin m
   `self_employed_underwriting`, and recapitalising bail-in (`0` failures across all `240` runs from
   `_legal` on) restarted lending, moving `founding_pf` to `54.7 / 31.3 / 18.0%` and `u = 24.1%`.
 - **Codebase review and re-runs:** An outside review ([docs/reviews/codebase_and_logic_review.md](reviews/codebase_and_logic_review.md))
-  identified ten implementation/measurement bugs (including uncarried milli-coin capital wear and
-  bail-in cash cuts missing `_undrawn`), all fixed on `main` with documents `10`–`14` re-run and
-  merged before Stage 4c.
+  listed ten findings (including uncarried milli-coin capital wear and bail-in cash cuts missing
+  `_undrawn`). Nine led to a fix or a guard on `main`, with documents `10`–`14` re-run and merged before
+  Stage 4c. The tenth, the price level (3.2), was kept by the owner's decision: it is still the
+  spending-weighted mean of node prices, and coins per unit sold is reported beside it. For the
+  policy-search frontier (3.8) the rule was also kept, with a guard so that it is never empty.
 
 ### Empirical scoreboard (post-review re-runs in `10`–`14`)
 

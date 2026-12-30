@@ -31,13 +31,16 @@ At every scale the fluid law failed to beat simpler baselines; each stage report
 why. The company test was also too weak to rule a small effect out: its verdict is "not testable". The way of thinking is borrowed from fluid dynamics (stock, flow, potential, carrying
 capacity), but every fluid term had to be measurable and able to lose.
 
-Three rules hold everywhere in the code and the documents:
+Three rules hold in the code and the documents, with one exception named below:
 
 - **Money is whole coins and the books balance exactly.** The experiments check the accounting
   identities over every month of a run and report any gap; money is created only where a stage
   says so, and the creation is recorded.
 - **Nothing is tuned until it looks right.** Where the model disagrees with the literature or with
-  its own design, the results document reports that as a finding.
+  its own design, the results document reports that as a finding. The exception is the
+  [growing companies](docs/growing-companies.md): their rules were found by trial and error over five
+  versions, the fourth was tuned on the real booms before 1970 and the fifth on all those up to 2014.
+  Its pass on those same booms shows that the rules can make realistic ones, not that they predict.
 - **Every experiment runs over several seeds and reports the spread.** Runs are deterministic: the
   same command at the same commit writes the same numbers.
 

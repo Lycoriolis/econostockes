@@ -4,7 +4,7 @@
 
 **Goal:** Build and execute the empirical test of which economic variables play the fluid roles ($\rho$, $\phi$, $c_{ij}$, $S$, $T$), whether multi-quarter fluid transport with inertial/viscoelastic or nonlinear drag structure improves on standard macroeconomic baselines, and how it compares out-of-sample against Darcy (`M2`), `VARX` (`M3`), surrogate/random-walk nulls, and the existing Python ABM (`M4`) on Federal Reserve Z.1 data (`1953 Q2 – 2026 Q3`).
 
-**Design Spec:** [docs/superpowers/specs/2026-12-13-fluid-role-discovery-design.md](file:///home/joker/Projects/econostockes/docs/superpowers/specs/2026-12-13-fluid-role-discovery-design.md)
+**Design Spec:** [docs/superpowers/specs/2026-12-13-fluid-role-discovery-design.md](../specs/2026-12-13-fluid-role-discovery-design.md)
 
 **Architecture Overview:**
 1. **Rust Simulator (`rust/fluidnet/`):** Fast batched continuous-time graph PDE integrator (Euler-Maruyama / sub-stepped RK4/Heun) built with PyO3 + `maturin`. Simulates `(batch, T, 8)` end-of-quarter stocks and boxcar quarterly flows across the 8 Z.1 sectors, supporting the full flux ladder (`Darcy`, `Onsager W` / viscoelastic strain memory, scalar exponential inertia $\tau$, Forchheimer / Carreau drag) and conservative antisymmetric edge thermal noise $\sqrt{2 c_{ij} \bar{T}_{ij}}\,\eta_{ij}$.
@@ -304,8 +304,8 @@ Confirm outputs exist, contain zero NaNs, and satisfy conservation + holdout-exc
      - Pandemic shock (`2020–2021`)
    - Reports role stability out-of-sample, out-of-sample predictive log-score / RMSE / CRPS, `InputDSA` distance, and Diebold–Mariano checks for `M1` vs `M2` (Darcy), `M3` (`VARX`) and the random walk (Criterion B), and ABC posterior predictive checks plus MMD against `M4` (`ABM`) on the holdout summary vector (Criterion A only).
 2. **Documentation & Synthesis:**
-   - Author [docs/18-fluid-role-discovery.md](file:///home/joker/Projects/econostockes/docs/18-fluid-role-discovery.md) documenting exact observed results per fluid term ($\rho$, $\phi$, $c_{ij}$, $S$, $T$, inertia $\tau$, curl $W$, nonlinear drag), honest failures / `"not identified"` outcomes, `M1`–`M4` comparison, and holdout ex-COVID vs pandemic behavior.
-   - Update [docs/roadmap.md](file:///home/joker/Projects/econostockes/docs/roadmap.md) with Stage 18 / Fluid Role Discovery entry and status.
+   - Author [docs/18-fluid-role-discovery.md](../../results/18-fluid-role-discovery.md) documenting exact observed results per fluid term ($\rho$, $\phi$, $c_{ij}$, $S$, $T$, inertia $\tau$, curl $W$, nonlinear drag), honest failures / `"not identified"` outcomes, `M1`–`M4` comparison, and holdout ex-COVID vs pandemic behavior.
+   - Update [docs/roadmap.md](../../roadmap.md) with Stage 18 / Fluid Role Discovery entry and status.
 
 ### Verification
 ```bash

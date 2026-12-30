@@ -103,4 +103,4 @@ I could not read the model sections of the ABM papers; only the high-level rule 
 - From memory (unverified): Dosi et al. K+S entry is Poisson/binomial on sector size with entrant capital drawn around incumbent averages; Assenza et al. replace bankrupt firms with entrants of random size; Riccetti et al. tie entry to average incumbent size. Verify before citing.
 
 ### Gaps
-- Exact rule forms/parameters for Dosi et al., Assenza et al., Riccetti et al., Caiani et al.: not retrieved; recommend extracting the PDFs saved by the fetch tool (e.g. /home/joker/.claude/projects/-home-joker-Projects-econostockes/daf6cc92-6bf6-401e-8e9a-0908d6e14555/tool-results/webfetch-1795893528400-rd7fgy.pdf for Caiani) with pdftotext.
+- Exact rule forms/parameters for Dosi et al., Assenza et al., Riccetti et al., Caiani et al.: not retrieved; recommend extracting the PDFs saved by the fetch tool with pdftotext.
